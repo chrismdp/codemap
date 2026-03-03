@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { createServer } from 'http';
 import { WebSocketManager } from './websocket.js';
 import { FileActivityEvent, ThinkingEvent, AgentThinkingState } from './types.js';
+import { OfficeState } from './office-state.js';
 
 const PORT = parseInt(process.env.PORT || '5174', 10);
 
@@ -57,6 +58,7 @@ const wsManager = new WebSocketManager(server);
 
 // Track thinking state per agent
 const agentStates = new Map<string, AgentThinkingState>();
+const officeState = new OfficeState();
 const AGENT_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_AGENTS = 10; // HARD LIMIT - never allow more than this
 const AGENT_CREATION_COOLDOWN_MS = 500; // Minimum time between new agent registrations
@@ -172,6 +174,14 @@ function registerAgent(
 
   // All checks passed - create the agent with source-specific name
   lastAgentCreationTime = now;
+
+  // Assign a desk — if all desks are full, reject the agent
+  const desk = officeState.assignDesk(agentId);
+  if (desk === null) {
+    console.log(`[${new Date().toISOString()}] REJECTED new agent - no desks available: ${agentId}`);
+    return null;
+  }
+
   const agentNumber = getNextAgentNumber(agentSource);
 
   // Name based on source: "Claude Code 1", "Cursor 1", etc.
@@ -188,7 +198,7 @@ function registerAgent(
     currentCommand: undefined
   };
   agentStates.set(agentId, state);
-  console.log(`[${new Date().toISOString()}] New agent registered: ${displayName} (${agentId.slice(0, 8)}) [${eventSource}]`);
+  console.log(`[${new Date().toISOString()}] New agent registered: ${displayName} (${agentId.slice(0, 8)}) desk=${desk} [${eventSource}]`);
   return state;
 }
 
@@ -200,12 +210,14 @@ setInterval(() => {
     if (now - state.lastActivity > AGENT_TIMEOUT_MS) {
       console.log(`[${new Date().toISOString()}] Removing stale agent: ${state.displayName} (${agentId})`);
       agentStates.delete(agentId);
+      officeState.releaseDesk(agentId);
       removedAny = true;
     }
   }
   // Broadcast updated state if any agents were removed
   if (removedAny) {
     wsManager.broadcast('thinking', getAgentStatesArray());
+    wsManager.broadcast('office-state', officeState.getState());
   }
 }, 60000); // Check every minute
 
@@ -227,6 +239,7 @@ setInterval(() => {
     }
 
     wsManager.broadcast('thinking', getAgentStatesArray());
+    wsManager.broadcast('office-state', officeState.getState());
   }
 }, 2000); // Sync every 2 seconds
 
@@ -387,6 +400,11 @@ app.get('/api/thinking', (_req, res) => {
   res.json(getAgentStatesArray());
 });
 
+
+// Get current office state (desk assignments, bus stop queue)
+app.get('/api/office-state', (_req, res) => {
+  res.json(officeState.getState());
+});
 
 // Health check
 app.get('/api/health', (_req, res) => {

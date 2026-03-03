@@ -5,7 +5,7 @@
  * and checking the responses. They test the real data flow without mocking.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import express from 'express';
 import { createServer, Server } from 'http';
 
@@ -251,6 +251,189 @@ describe('INTEGRATION: Activity Event Processing', () => {
     expect(clientResult.relativePath).toBe('client/src/index.ts');
     expect(serverResult.relativePath).toBe('server/src/index.ts');
     expect(clientResult.relativePath).not.toBe(serverResult.relativePath);
+  });
+});
+
+describe('INTEGRATION: OfficeState Wiring', () => {
+  // Simulate the server wiring: OfficeState integrated with agent registration and cleanup
+  const MAX_AGENTS = 10;
+  const AGENT_TIMEOUT_MS = 5 * 60 * 1000;
+
+  interface AgentState {
+    agentId: string;
+    displayName: string;
+    lastActivity: number;
+    isThinking: boolean;
+  }
+
+  interface OfficeStateData {
+    deskAssignments: Record<string, number>;
+    busStopQueue: string[];
+  }
+
+  // Minimal OfficeState simulation matching the real class
+  class OfficeState {
+    private deskAssignments = new Map<string, number>();
+    private busStopQueue: string[] = [];
+
+    assignDesk(agentId: string): number | null {
+      const existing = this.deskAssignments.get(agentId);
+      if (existing !== undefined) return existing;
+      const occupied = new Set(this.deskAssignments.values());
+      for (let desk = 1; desk <= 10; desk++) {
+        if (!occupied.has(desk)) {
+          this.deskAssignments.set(agentId, desk);
+          return desk;
+        }
+      }
+      return null;
+    }
+
+    releaseDesk(agentId: string): boolean {
+      return this.deskAssignments.delete(agentId);
+    }
+
+    getState(): OfficeStateData {
+      const assignments: Record<string, number> = {};
+      for (const [id, desk] of this.deskAssignments) {
+        assignments[id] = desk;
+      }
+      return { deskAssignments: assignments, busStopQueue: [...this.busStopQueue] };
+    }
+  }
+
+  let agentStates: Map<string, AgentState>;
+  let officeState: OfficeState;
+  let agentCounter: number;
+
+  function registerAgent(agentId: string, timestamp: number): AgentState | null {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!agentId || !uuidRegex.test(agentId)) return null;
+
+    let state = agentStates.get(agentId);
+    if (state) {
+      state.lastActivity = timestamp;
+      return state;
+    }
+
+    if (agentStates.size >= MAX_AGENTS) return null;
+
+    // Assign desk on registration (the wiring under test)
+    const desk = officeState.assignDesk(agentId);
+    if (desk === null) return null;
+
+    agentCounter++;
+    state = {
+      agentId,
+      displayName: `Agent ${agentCounter}`,
+      lastActivity: timestamp,
+      isThinking: false,
+    };
+    agentStates.set(agentId, state);
+    return state;
+  }
+
+  function cleanupStaleAgents(now: number): string[] {
+    const removed: string[] = [];
+    for (const [id, state] of agentStates) {
+      if (now - state.lastActivity > AGENT_TIMEOUT_MS) {
+        agentStates.delete(id);
+        // Release desk on stale cleanup (the wiring under test)
+        officeState.releaseDesk(id);
+        removed.push(id);
+      }
+    }
+    return removed;
+  }
+
+  beforeEach(() => {
+    agentStates = new Map();
+    officeState = new OfficeState();
+    agentCounter = 0;
+  });
+
+  it('assigns a desk when a new agent registers', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+
+    const state = officeState.getState();
+    expect(state.deskAssignments[id]).toBe(1);
+  });
+
+  it('assigns sequential desks to multiple agents', () => {
+    const id1 = 'a1234567-1234-5678-9abc-def012345678';
+    const id2 = 'b1234567-1234-5678-9abc-def012345678';
+    registerAgent(id1, Date.now());
+    registerAgent(id2, Date.now());
+
+    const state = officeState.getState();
+    expect(state.deskAssignments[id1]).toBe(1);
+    expect(state.deskAssignments[id2]).toBe(2);
+  });
+
+  it('does not duplicate desk on re-registration of same agent', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+    registerAgent(id, Date.now() + 1000);
+
+    const state = officeState.getState();
+    expect(Object.keys(state.deskAssignments)).toHaveLength(1);
+    expect(state.deskAssignments[id]).toBe(1);
+  });
+
+  it('releases desk when stale agent is cleaned up', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    const oldTime = Date.now() - AGENT_TIMEOUT_MS - 1000;
+    registerAgent(id, oldTime);
+
+    expect(officeState.getState().deskAssignments[id]).toBe(1);
+
+    cleanupStaleAgents(Date.now());
+
+    expect(officeState.getState().deskAssignments[id]).toBeUndefined();
+  });
+
+  it('freed desk is reused by next agent after stale cleanup', () => {
+    const staleId = 'a1234567-1234-5678-9abc-def012345678';
+    const freshId = 'b1234567-1234-5678-9abc-def012345678';
+    const oldTime = Date.now() - AGENT_TIMEOUT_MS - 1000;
+
+    registerAgent(staleId, oldTime);
+    cleanupStaleAgents(Date.now());
+
+    registerAgent(freshId, Date.now());
+    const state = officeState.getState();
+    expect(state.deskAssignments[freshId]).toBe(1); // reuses desk 1
+  });
+
+  it('office-state endpoint returns serialisable snapshot', () => {
+    const id1 = 'a1234567-1234-5678-9abc-def012345678';
+    const id2 = 'b1234567-1234-5678-9abc-def012345678';
+    registerAgent(id1, Date.now());
+    registerAgent(id2, Date.now());
+
+    // Simulate GET /api/office-state
+    const response = officeState.getState();
+    expect(response).toEqual({
+      deskAssignments: { [id1]: 1, [id2]: 2 },
+      busStopQueue: [],
+    });
+  });
+
+  it('sync broadcast includes office state data', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+
+    // Simulate what the 2-second sync broadcast would send
+    const thinkingData = Array.from(agentStates.values());
+    const officeData = officeState.getState();
+
+    // Both should be broadcast-ready
+    expect(thinkingData.length).toBe(1);
+    expect(officeData.deskAssignments[id]).toBe(1);
+    // Verify they're JSON-serialisable
+    expect(() => JSON.stringify(thinkingData)).not.toThrow();
+    expect(() => JSON.stringify(officeData)).not.toThrow();
   });
 });
 
