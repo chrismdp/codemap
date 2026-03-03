@@ -40,6 +40,11 @@ export interface ThinkingEvent {
   loopCount?: number;  // Number of agent loops - from stop hook
 }
 
+export interface OfficeStateData {
+  deskAssignments: Record<string, number>;
+  busStopQueue: string[];
+}
+
 export interface AgentThinkingState {
   agentId: string;
   source: AgentSource;  // Which tool this agent is from
