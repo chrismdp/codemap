@@ -12,6 +12,11 @@ export interface ThinkingEvent {
   timestamp: number;
 }
 
+export interface OfficeStateData {
+  deskAssignments: Record<string, number>;
+  busStopQueue: string[];
+}
+
 /** Agent status from stop events */
 export type AgentStatus = 'completed' | 'aborted' | 'error';
 

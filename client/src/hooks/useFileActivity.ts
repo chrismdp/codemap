@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, MutableRefObject } from 'react';
-import { FileActivityEvent, AgentThinkingState } from '../types';
+import { FileActivityEvent, AgentThinkingState, OfficeStateData } from '../types';
 
 const WS_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
 const API_URL = `${window.location.protocol}//${window.location.host}/api`;
@@ -25,6 +25,8 @@ export function useFileActivity(): {
   activityHistoryRef: MutableRefObject<ActivityFeedEntry[]>;
   activityVersionRef: MutableRefObject<number>;
   thinkingVersionRef: MutableRefObject<number>;
+  officeStateRef: MutableRefObject<OfficeStateData>;
+  officeStateVersionRef: MutableRefObject<number>;
   connectionStatusRef: MutableRefObject<ConnectionStatus>;
 } {
   const recentActivityRef = useRef<FileActivityEvent | null>(null);
@@ -34,6 +36,9 @@ export function useFileActivity(): {
   // Version counters to detect changes without re-rendering
   const activityVersionRef = useRef(0);
   const thinkingVersionRef = useRef(0);
+  // Office state (desk assignments, bus stop queue)
+  const officeStateRef = useRef<OfficeStateData>({ deskAssignments: {}, busStopQueue: [] });
+  const officeStateVersionRef = useRef(0);
   // Connection status for UI indicator
   const connectionStatusRef = useRef<ConnectionStatus>('connecting');
 
@@ -49,6 +54,15 @@ export function useFileActivity(): {
       .then((data: AgentThinkingState[]) => {
         thinkingAgentsRef.current = data;
         thinkingVersionRef.current++;
+      })
+      .catch(console.error);
+
+    // Fetch initial office state
+    fetch(`${API_URL}/office-state`)
+      .then(res => res.json())
+      .then((data: OfficeStateData) => {
+        officeStateRef.current = data;
+        officeStateVersionRef.current++;
       })
       .catch(console.error);
 
@@ -108,6 +122,9 @@ export function useFileActivity(): {
         } else if (message.type === 'thinking') {
           thinkingAgentsRef.current = message.data as AgentThinkingState[];
           thinkingVersionRef.current++;
+        } else if (message.type === 'office-state') {
+          officeStateRef.current = message.data as OfficeStateData;
+          officeStateVersionRef.current++;
         }
       } catch (err) {
         console.error('Failed to parse message:', err);
@@ -134,6 +151,8 @@ export function useFileActivity(): {
     activityHistoryRef,
     activityVersionRef,
     thinkingVersionRef,
+    officeStateRef,
+    officeStateVersionRef,
     connectionStatusRef,
   };
 }

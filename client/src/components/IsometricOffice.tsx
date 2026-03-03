@@ -2,6 +2,8 @@ import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useFileActivity } from '../hooks/useFileActivity';
 import { createOfficeMap } from '../office/OfficeMap';
 import { renderScene } from '../office/OfficeRenderer';
+import { AgentManager } from '../office/AgentManager';
+import { renderAgents } from '../office/AgentRenderer';
 
 const BG_COLOR = '#1a1a2e';
 const MIN_ZOOM = 0.5;
@@ -15,13 +17,35 @@ export default function IsometricOffice() {
   const zoomRef = useRef(1);
   const dragRef = useRef<{ startX: number; startY: number; camX: number; camY: number } | null>(null);
 
-  const { connectionStatusRef } = useFileActivity();
+  const {
+    connectionStatusRef,
+    thinkingAgentsRef,
+    officeStateRef,
+    thinkingVersionRef,
+    officeStateVersionRef,
+  } = useFileActivity();
   const officeMap = useMemo(() => createOfficeMap(), []);
+  const agentManagerRef = useRef(new AgentManager(officeMap));
+  const lastThinkingVersionRef = useRef(0);
+  const lastOfficeStateVersionRef = useRef(0);
 
   const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = BG_COLOR;
     ctx.fillRect(0, 0, width, height);
+
+    // Sync agents when server data changes
+    if (
+      lastThinkingVersionRef.current !== thinkingVersionRef.current ||
+      lastOfficeStateVersionRef.current !== officeStateVersionRef.current
+    ) {
+      agentManagerRef.current.syncAgents(
+        thinkingAgentsRef.current,
+        officeStateRef.current,
+      );
+      lastThinkingVersionRef.current = thinkingVersionRef.current;
+      lastOfficeStateVersionRef.current = officeStateVersionRef.current;
+    }
 
     const cam = cameraRef.current;
     const zoom = zoomRef.current;
@@ -32,6 +56,7 @@ export default function IsometricOffice() {
     ctx.translate(cam.x, cam.y);
 
     renderScene(ctx, officeMap, 0, 0);
+    renderAgents(ctx, agentManagerRef.current.getAgents(), 0, 0);
 
     ctx.restore();
 
@@ -44,7 +69,7 @@ export default function IsometricOffice() {
     ctx.arc(width - 16, 16, 6, 0, Math.PI * 2);
     ctx.fillStyle = statusColor;
     ctx.fill();
-  }, [connectionStatusRef, officeMap]);
+  }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, officeMap]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
