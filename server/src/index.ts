@@ -5,8 +5,6 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer } from 'http';
 import { WebSocketManager } from './websocket.js';
-import { ActivityStore } from './activity-store.js';
-import { getHotFolders, clearCache as clearGitCache } from './git-activity.js';
 import { FileActivityEvent, ThinkingEvent, AgentThinkingState } from './types.js';
 
 const PORT = parseInt(process.env.PORT || '5174', 10);
@@ -56,12 +54,6 @@ function requireApiKey(req: express.Request, res: express.Response, next: expres
 
 const server = createServer(app);
 const wsManager = new WebSocketManager(server);
-const activityStore = new ActivityStore(PROJECT_ROOT);
-
-// Broadcast graph updates when files are created/deleted
-activityStore.onGraphChange((graphData) => {
-  wsManager.broadcast('graph', graphData);
-});
 
 // Track thinking state per agent
 const agentStates = new Map<string, AgentThinkingState>();
@@ -282,15 +274,12 @@ app.post('/api/activity', requireApiKey, (req, res) => {
     }
   }
 
-  const graphData = activityStore.addActivity(event);
-
   // Broadcast to all connected clients with relative path for client matching
   const clientEvent = {
     ...event,
     filePath: toRelativePath(event.filePath)
   };
   wsManager.broadcast('activity', clientEvent);
-  wsManager.broadcast('graph', graphData);
 
   res.status(200).json({ success: true });
 });
@@ -398,56 +387,6 @@ app.get('/api/thinking', (_req, res) => {
   res.json(getAgentStatesArray());
 });
 
-// Get current graph state
-app.get('/api/graph', (_req, res) => {
-  res.json(activityStore.getGraphData());
-});
-
-// Get hot folders based on git history + live activity
-app.get('/api/hot-folders', async (req, res) => {
-  const limit = parseInt(req.query.limit as string) || 50;
-  try {
-    // Get git-based hot folders
-    const hotFolders = await getHotFolders(PROJECT_ROOT, limit);
-
-    // Get recently active files from live activity (last 10 minutes)
-    const recentlyActive = activityStore.getRecentlyActiveFiles(10 * 60 * 1000);
-
-    // Merge live activity into hot folders - prioritize recent files
-    for (const folder of hotFolders) {
-      const liveFiles = recentlyActive.get(folder.folder);
-      if (liveFiles && liveFiles.length > 0) {
-        // Prepend live files, remove duplicates, keep max 8
-        const merged = [...liveFiles];
-        for (const file of folder.recentFiles) {
-          if (!merged.includes(file)) {
-            merged.push(file);
-          }
-        }
-        folder.recentFiles = merged.slice(0, 8);
-      }
-    }
-
-    // Also add any folders with live activity that aren't in git history
-    for (const [folderPath, files] of recentlyActive) {
-      if (!hotFolders.find(f => f.folder === folderPath)) {
-        hotFolders.push({
-          folder: folderPath,
-          score: files.length * 10, // Give live folders a decent score
-          recentFiles: files.slice(0, 8)
-        });
-      }
-    }
-
-    // Re-sort by score (git activity + boost for live activity)
-    hotFolders.sort((a, b) => b.score - a.score);
-
-    res.json(hotFolders.slice(0, limit));
-  } catch (error) {
-    console.error('Error getting hot folders:', error);
-    res.status(500).json({ error: 'Failed to get hot folders' });
-  }
-});
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -488,33 +427,6 @@ app.get('/api/debug', (_req, res) => {
   });
 });
 
-// Clear graph
-app.post('/api/clear', (_req, res) => {
-  activityStore.clear();
-  wsManager.broadcast('graph', activityStore.getGraphData());
-  res.json({ success: true });
-});
-
-// Handle git commit notification - refresh layout for all clients
-app.post('/api/git-commit', requireApiKey, async (_req, res) => {
-  console.log(`[${new Date().toISOString()}] Git commit detected - refreshing layout`);
-
-  // Clear the git activity cache to force fresh data
-  clearGitCache(PROJECT_ROOT);
-
-  // Fetch updated hot folders
-  try {
-    const hotFolders = await getHotFolders(PROJECT_ROOT, 50);
-
-    // Broadcast layout update to all connected clients
-    wsManager.broadcast('layout-update', { hotFolders, timestamp: Date.now() });
-
-    res.json({ success: true, foldersUpdated: hotFolders.length });
-  } catch (error) {
-    console.error('Failed to refresh layout after git commit:', error);
-    res.status(500).json({ error: 'Failed to refresh layout' });
-  }
-});
 
 // Serve client build in production (Express serves everything from one port)
 const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
