@@ -8,8 +8,12 @@ import { renderBubbles } from '../office/BubbleRenderer';
 import { Receptionist, renderReceptionist } from '../office/Receptionist';
 import { renderBusStopFurniture } from '../office/BusStop';
 import { zoomAtPoint, clampZoom, ZOOM_STEP } from '../office/Camera';
+import { screenToWorld, hitTest, type HitResult } from '../office/HitTest';
+import { renderHUD, type HUDState, type DebugData } from '../office/HUD';
 
 const BG_COLOR = '#1a1a2e';
+/** Max pixels of mouse movement to still count as a click (not a drag) */
+const CLICK_THRESHOLD = 4;
 
 export default function IsometricOffice() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -18,6 +22,10 @@ export default function IsometricOffice() {
   const cameraRef = useRef({ x: 0, y: 0 });
   const zoomRef = useRef(1);
   const dragRef = useRef<{ startX: number; startY: number; camX: number; camY: number } | null>(null);
+
+  // Click/selection state
+  const selectedRef = useRef<HitResult>({ type: 'none' });
+  const debugDataRef = useRef<DebugData | undefined>(undefined);
 
   const {
     connectionStatusRef,
@@ -82,15 +90,21 @@ export default function IsometricOffice() {
 
     ctx.restore();
 
-    // Connection status indicator (drawn outside transform)
-    const status = connectionStatusRef.current;
-    const statusColor =
-      status === 'connected' ? '#22c55e' :
-      status === 'connecting' ? '#eab308' : '#ef4444';
-    ctx.beginPath();
-    ctx.arc(width - 16, 16, 6, 0, Math.PI * 2);
-    ctx.fillStyle = statusColor;
-    ctx.fill();
+    // HUD layer (drawn outside transform — not affected by pan/zoom/lighting)
+    const selected = selectedRef.current;
+    const hudState: HUDState = {
+      connectionStatus: connectionStatusRef.current as HUDState['connectionStatus'],
+      agentCount: agents.length,
+      selected,
+      debugData: debugDataRef.current,
+      selectedAgent: selected.type === 'agent'
+        ? agentManagerRef.current.getAgent(selected.agent.agentId) ?? selected.agent
+        : undefined,
+      receptionistState: selected.type === 'receptionist'
+        ? receptionistRef.current.getState()
+        : undefined,
+    };
+    renderHUD(ctx, width, height, hudState);
   }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, busDepartureRef, busDepartureVersionRef, officeMap]);
 
   useEffect(() => {
@@ -152,9 +166,56 @@ export default function IsometricOffice() {
     };
   }, []);
 
-  const handleMouseUp = useCallback(() => {
+  const handleMouseUp = useCallback((e: React.MouseEvent) => {
+    const drag = dragRef.current;
     dragRef.current = null;
-  }, []);
+
+    // Detect click vs drag: if mouse barely moved, treat as click
+    if (drag) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.sqrt(dx * dx + dy * dy) < CLICK_THRESHOLD) {
+        handleClick(e);
+      }
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleClick = useCallback((e: React.MouseEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    const world = screenToWorld(
+      mouseX, mouseY,
+      canvas.width, canvas.height,
+      cameraRef.current, zoomRef.current,
+    );
+
+    const agents = agentManagerRef.current.getAgents();
+    const receptionist = receptionistRef.current.getState();
+    const result = hitTest(world.x, world.y, agents, receptionist, 0, 0);
+
+    selectedRef.current = result;
+
+    // Fetch debug data when receptionist is clicked
+    if (result.type === 'receptionist') {
+      fetch('/api/debug')
+        .then((res) => res.json())
+        .then((data) => {
+          debugDataRef.current = {
+            uptime: data.uptime ?? 0,
+            connectedClients: data.connectedClients ?? 0,
+            totalEventsReceived: data.totalEventsReceived ?? 0,
+          };
+        })
+        .catch(() => { /* ignore fetch errors */ });
+    } else {
+      debugDataRef.current = undefined;
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Zoom handler — zooms centred on mouse cursor
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -179,7 +240,7 @@ export default function IsometricOffice() {
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
+      onMouseLeave={() => { dragRef.current = null; }}
       onWheel={handleWheel}
     />
   );
