@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, MutableRefObject } from 'react';
-import { GraphData, FileActivityEvent, AgentThinkingState } from '../types';
+import { FileActivityEvent, AgentThinkingState } from '../types';
 
 const WS_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
 const API_URL = `${window.location.protocol}//${window.location.host}/api`;
@@ -20,17 +20,13 @@ export interface ActivityFeedEntry {
 // Ref-based hook that NEVER triggers React re-renders
 // All data is stored in refs and read directly by the animation loop
 export function useFileActivity(): {
-  graphDataRef: MutableRefObject<GraphData>;
   recentActivityRef: MutableRefObject<FileActivityEvent | null>;
   thinkingAgentsRef: MutableRefObject<AgentThinkingState[]>;
   activityHistoryRef: MutableRefObject<ActivityFeedEntry[]>;
   activityVersionRef: MutableRefObject<number>;
   thinkingVersionRef: MutableRefObject<number>;
-  layoutVersionRef: MutableRefObject<number>;
   connectionStatusRef: MutableRefObject<ConnectionStatus>;
-  clearGraph: () => void;
 } {
-  const graphDataRef = useRef<GraphData>({ nodes: [], links: [] });
   const recentActivityRef = useRef<FileActivityEvent | null>(null);
   const thinkingAgentsRef = useRef<AgentThinkingState[]>([]);
   const activityHistoryRef = useRef<ActivityFeedEntry[]>([]);
@@ -38,7 +34,6 @@ export function useFileActivity(): {
   // Version counters to detect changes without re-rendering
   const activityVersionRef = useRef(0);
   const thinkingVersionRef = useRef(0);
-  const layoutVersionRef = useRef(0);
   // Connection status for UI indicator
   const connectionStatusRef = useRef<ConnectionStatus>('connecting');
 
@@ -47,14 +42,6 @@ export function useFileActivity(): {
 
   const connect = useCallback(() => {
     connectionStatusRef.current = 'connecting';
-
-    // Fetch initial graph state
-    fetch(`${API_URL}/graph`)
-      .then(res => res.json())
-      .then(data => {
-        graphDataRef.current = data;
-      })
-      .catch(console.error);
 
     // Fetch initial thinking agents state
     fetch(`${API_URL}/thinking`)
@@ -89,9 +76,7 @@ export function useFileActivity(): {
     ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === 'graph') {
-          graphDataRef.current = message.data;
-        } else if (message.type === 'activity') {
+        if (message.type === 'activity') {
           const event = message.data as FileActivityEvent;
           recentActivityRef.current = event;
           activityVersionRef.current++;
@@ -123,10 +108,6 @@ export function useFileActivity(): {
         } else if (message.type === 'thinking') {
           thinkingAgentsRef.current = message.data as AgentThinkingState[];
           thinkingVersionRef.current++;
-        } else if (message.type === 'layout-update') {
-          // Git commit triggered a layout refresh
-          console.log('Layout update received from server');
-          layoutVersionRef.current++;
         }
       } catch (err) {
         console.error('Failed to parse message:', err);
@@ -147,20 +128,12 @@ export function useFileActivity(): {
     };
   }, [connect]);
 
-  const clearGraph = useCallback(() => {
-    fetch(`${API_URL}/clear`, { method: 'POST' })
-      .catch(console.error);
-  }, []);
-
   return {
-    graphDataRef,
     recentActivityRef,
     thinkingAgentsRef,
     activityHistoryRef,
     activityVersionRef,
     thinkingVersionRef,
-    layoutVersionRef,
     connectionStatusRef,
-    clearGraph
   };
 }

@@ -4,7 +4,6 @@
  * These types are used across the server for:
  * - Activity events from hooks (file read/write)
  * - Thinking events from hooks (agent state)
- * - Graph data for visualization (file tree)
  *
  * The client has its own copy of these types.
  */
@@ -56,41 +55,4 @@ export interface AgentThinkingState {
   lastDuration?: number;  // Last operation duration in ms
   status?: AgentStatus;  // Completion status (completed/aborted/error)
   statusTimestamp?: number;  // When status was set (for auto-clearing)
-}
-
-export interface GraphNode {
-  id: string;
-  name: string;
-  isFolder: boolean;
-  depth: number;
-  lastActivity?: {
-    type: 'read' | 'write' | 'search';
-    timestamp: number;
-  };
-  activeOperation?: 'read' | 'write' | 'search';  // Currently active operation
-  activityCount: {
-    reads: number;
-    writes: number;
-    searches: number;
-  };
-}
-
-export interface GraphLink {
-  source: string;
-  target: string;
-}
-
-export interface GraphData {
-  nodes: GraphNode[];
-  links: GraphLink[];
-}
-
-/** Layout update data - sent when git commit triggers a layout refresh */
-export interface LayoutUpdateData {
-  hotFolders: Array<{
-    folder: string;
-    score: number;
-    recentFiles: string[];
-  }>;
-  timestamp: number;
 }
