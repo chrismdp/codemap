@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useFileActivity } from '../hooks/useFileActivity';
 import { createOfficeMap } from '../office/OfficeMap';
-import { renderScene } from '../office/OfficeRenderer';
+import { renderScene, renderLighting } from '../office/OfficeRenderer';
 import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
@@ -76,6 +76,9 @@ export default function IsometricOffice() {
     renderReceptionist(ctx, receptionistRef.current.getState(), 0, 0, frameRef.current);
     renderAgents(ctx, agents, 0, 0);
     renderBubbles(ctx, agents, 0, 0, elapsedTimeRef.current);
+
+    // Day/night lighting overlay — drawn last to tint the entire scene
+    renderLighting(ctx, officeMap, 0, 0, { agentCount: agents.length });
 
     ctx.restore();
 

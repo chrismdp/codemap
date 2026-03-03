@@ -4,6 +4,8 @@ import {
   WALL_HEIGHT,
   renderScene,
   getRenderOrder,
+  getLightingParams,
+  renderLighting,
 } from './OfficeRenderer';
 import { TileType, createOfficeMap, type OfficeMap } from './OfficeMap';
 
@@ -140,6 +142,16 @@ describe('OfficeRenderer', () => {
       expect(moveTo2[0][1] - moveTo1[0][1]).toBeCloseTo(50);
     });
 
+    it('renders lighting overlay when called', () => {
+      const { ctx } = createMockCtx();
+      renderScene(ctx, map, 0, 0);
+      // After scene, render lighting
+      renderLighting(ctx, map, 0, 0, { agentCount: 0, hour: 22 });
+      // Should have set globalAlpha and drawn a rect
+      expect(ctx.save).toHaveBeenCalled();
+      expect(ctx.restore).toHaveBeenCalled();
+    });
+
     it('draws wall tiles with raised 3D block effect', () => {
       const { ctx } = createMockCtx();
       renderScene(ctx, map, 0, 0);
@@ -163,6 +175,100 @@ describe('OfficeRenderer', () => {
       expect(beginPathCount).toBeGreaterThanOrEqual(
         nonWallTiles + wallCount * 3
       );
+    });
+  });
+
+  describe('getLightingParams', () => {
+    it('returns no tint during midday', () => {
+      const params = getLightingParams(12, 1);
+      expect(params.alpha).toBe(0);
+    });
+
+    it('returns no tint during working hours (9am-5pm)', () => {
+      for (const hour of [9, 10, 12, 14, 16]) {
+        const params = getLightingParams(hour, 1);
+        expect(params.alpha).toBe(0);
+      }
+    });
+
+    it('returns amber tint during evening (6pm-8pm)', () => {
+      const params = getLightingParams(19, 1);
+      expect(params.color).toBe('amber');
+      expect(params.alpha).toBeGreaterThan(0);
+    });
+
+    it('returns blue tint during night (10pm-5am)', () => {
+      const params = getLightingParams(23, 1);
+      expect(params.color).toBe('blue');
+      expect(params.alpha).toBeGreaterThan(0);
+    });
+
+    it('increases darkness when no agents present', () => {
+      const withAgents = getLightingParams(23, 3);
+      const noAgents = getLightingParams(23, 0);
+      expect(noAgents.alpha).toBeGreaterThan(withAgents.alpha);
+    });
+
+    it('applies empty-office darkness even during daytime', () => {
+      const params = getLightingParams(12, 0);
+      expect(params.alpha).toBeGreaterThan(0);
+    });
+
+    it('dawn and dusk are transitional', () => {
+      // 6am should be lighter than 4am
+      const dawn = getLightingParams(6, 1);
+      const deepNight = getLightingParams(3, 1);
+      expect(dawn.alpha).toBeLessThan(deepNight.alpha);
+    });
+  });
+
+  describe('renderLighting', () => {
+    function createLightingMockCtx() {
+      const alphaValues: number[] = [];
+      return {
+        alphaValues,
+        ctx: {
+          beginPath: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillRect: vi.fn(),
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          save: vi.fn(),
+          restore: vi.fn(),
+          get globalAlpha() { return 1; },
+          set globalAlpha(v: number) { alphaValues.push(v); },
+        } as unknown as CanvasRenderingContext2D,
+      };
+    }
+
+    it('draws nothing during daytime with agents', () => {
+      const { ctx } = createLightingMockCtx();
+      renderLighting(ctx, map, 0, 0, { agentCount: 1, hour: 12 });
+      expect(ctx.fillRect).not.toHaveBeenCalled();
+    });
+
+    it('draws overlay at night', () => {
+      const { ctx } = createLightingMockCtx();
+      renderLighting(ctx, map, 0, 0, { agentCount: 1, hour: 23 });
+      expect(ctx.fillRect).toHaveBeenCalled();
+    });
+
+    it('draws overlay when office is empty even during day', () => {
+      const { ctx } = createLightingMockCtx();
+      renderLighting(ctx, map, 0, 0, { agentCount: 0, hour: 12 });
+      expect(ctx.fillRect).toHaveBeenCalled();
+    });
+
+    it('saves and restores canvas state', () => {
+      const { ctx } = createLightingMockCtx();
+      renderLighting(ctx, map, 0, 0, { agentCount: 0, hour: 23 });
+      expect(ctx.save).toHaveBeenCalled();
+      expect(ctx.restore).toHaveBeenCalled();
     });
   });
 });

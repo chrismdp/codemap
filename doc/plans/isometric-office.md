@@ -16,12 +16,7 @@ See full concept: `/home/cp/vault/Isometric Office CC Visualiser.md`
 
 ## Art Assets (No Custom Drawing)
 
-| Asset | Source | Cost | What |
-|-------|--------|------|------|
-| Office interiors | [pixel-salvaje](https://pixel-salvaje.itch.io/isometric-interiors) | $15 | Desks, computers, walls, floors, doors (400+ sprites, animated) |
-| Characters | [pixel-salvaje template](https://pixel-salvaje.itch.io) | $7 | 64×64, 8-dir, multiple animation states, matches interiors style |
-| Vehicles | [pixel-salvaje](https://pixel-salvaje.itch.io) | $4 | For the 4am bus |
-| Exterior | [Kenney](https://kenney.nl/assets/tag:isometric) | Free | City tiles, roads, buildings, landscape (CC0) |
+**Source TBD** — evaluating Unity Asset Store, Godot asset libraries, and itch.io packs. Need isometric office interiors, character sprites (8-dir walk cycles), and vehicles. SpriteLoader.ts is ready to load whatever we pick.
 
 Assets go in `client/public/assets/` and are served by Vite.
 

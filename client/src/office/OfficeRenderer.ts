@@ -105,6 +105,98 @@ function drawBlock(
   ctx.fill();
 }
 
+/** Lighting tint result */
+export interface LightingParams {
+  /** Overlay color name: 'amber' | 'blue' | 'none' */
+  color: 'amber' | 'blue' | 'none';
+  /** Overlay alpha (0 = no overlay, higher = darker) */
+  alpha: number;
+}
+
+/**
+ * Compute lighting overlay parameters from time of day and agent presence.
+ * @param hour - Hour of day (0-23)
+ * @param agentCount - Number of active agents in the office
+ */
+export function getLightingParams(hour: number, agentCount: number): LightingParams {
+  let color: 'amber' | 'blue' | 'none' = 'none';
+  let alpha = 0;
+
+  // Time-of-day tint
+  if (hour >= 8 && hour < 17) {
+    // Daytime: no tint
+    color = 'none';
+    alpha = 0;
+  } else if (hour >= 17 && hour < 20) {
+    // Evening: amber tint, increasing from 0.05 to 0.2
+    color = 'amber';
+    alpha = 0.05 + ((hour - 17) / 3) * 0.15;
+  } else if (hour >= 20 && hour < 21) {
+    // Late evening transition: amber to blue
+    color = 'blue';
+    alpha = 0.2;
+  } else if (hour >= 5 && hour < 8) {
+    // Dawn: blue fading out from 0.25 to 0
+    color = 'blue';
+    alpha = 0.25 * (1 - (hour - 5) / 3);
+  } else {
+    // Night (21-5): blue tint
+    color = 'blue';
+    alpha = 0.3;
+  }
+
+  // Empty office: add darkness overlay
+  if (agentCount === 0) {
+    alpha += 0.15;
+  }
+
+  return { color, alpha };
+}
+
+/** RGB values for lighting tint colors */
+const TINT_COLORS: Record<string, string> = {
+  amber: 'rgba(180, 120, 40,',
+  blue: 'rgba(20, 30, 80,',
+};
+
+export interface LightingOptions {
+  agentCount: number;
+  hour?: number;
+}
+
+/** Render a lighting overlay across the whole scene */
+export function renderLighting(
+  ctx: CanvasRenderingContext2D,
+  map: OfficeMap,
+  offsetX: number,
+  offsetY: number,
+  options: LightingOptions,
+): void {
+  const hour = options.hour ?? new Date().getHours();
+  const params = getLightingParams(hour, options.agentCount);
+
+  if (params.alpha <= 0) return;
+
+  ctx.save();
+
+  // Cover the entire map area with a generous margin
+  const margin = 200;
+  const { x: minX, y: minY } = tileToScreen(0, map.rows);
+  const { x: maxX } = tileToScreen(map.cols, 0);
+  const { y: bottomY } = tileToScreen(map.cols, map.rows);
+
+  const left = offsetX + minX - margin;
+  const top = offsetY + minY - margin;
+  const right = offsetX + maxX + margin;
+  const bottom = offsetY + bottomY + margin;
+
+  const tintBase = TINT_COLORS[params.color] || TINT_COLORS.blue;
+  ctx.fillStyle = `${tintBase} ${params.alpha})`;
+  ctx.fillRect(left, top, right - left, bottom - top);
+
+  ctx.restore();
+}
+
 /** Render the full office scene to the canvas context */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
