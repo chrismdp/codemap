@@ -1,47 +1,22 @@
-import { useEffect, useRef, useCallback } from 'react';
-import { tileToScreen, TILE_WIDTH, TILE_HEIGHT } from '../office/IsoMath';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useFileActivity } from '../hooks/useFileActivity';
+import { createOfficeMap } from '../office/OfficeMap';
+import { renderScene } from '../office/OfficeRenderer';
 
-const GRID_COLS = 10;
-const GRID_ROWS = 10;
-
-// Placeholder tile colours (will be replaced by sprites in Phase 2)
-const TILE_FILL = '#3a506b';
-const TILE_STROKE = '#5bc0be';
 const BG_COLOR = '#1a1a2e';
-
-/** Draw a single isometric diamond tile */
-function drawTile(
-  ctx: CanvasRenderingContext2D,
-  screenX: number,
-  screenY: number,
-  fill: string,
-  stroke: string,
-) {
-  const hw = TILE_WIDTH / 2;
-  const hh = TILE_HEIGHT / 2;
-
-  ctx.beginPath();
-  ctx.moveTo(screenX, screenY - hh);       // top
-  ctx.lineTo(screenX + hw, screenY);        // right
-  ctx.lineTo(screenX, screenY + hh);        // bottom
-  ctx.lineTo(screenX - hw, screenY);        // left
-  ctx.closePath();
-
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-}
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.1;
 
 export default function IsometricOffice() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef(0);
   const cameraRef = useRef({ x: 0, y: 0 });
+  const zoomRef = useRef(1);
   const dragRef = useRef<{ startX: number; startY: number; camX: number; camY: number } | null>(null);
 
   const { connectionStatusRef } = useFileActivity();
+  const officeMap = useMemo(() => createOfficeMap(), []);
 
   const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
     ctx.clearRect(0, 0, width, height);
@@ -49,19 +24,18 @@ export default function IsometricOffice() {
     ctx.fillRect(0, 0, width, height);
 
     const cam = cameraRef.current;
-    // Centre the grid in the canvas
-    const offsetX = width / 2 + cam.x;
-    const offsetY = height / 4 + cam.y;
+    const zoom = zoomRef.current;
 
-    // Draw tiles back-to-front for correct overlap
-    for (let row = 0; row < GRID_ROWS; row++) {
-      for (let col = 0; col < GRID_COLS; col++) {
-        const { x, y } = tileToScreen(col, row);
-        drawTile(ctx, offsetX + x, offsetY + y, TILE_FILL, TILE_STROKE);
-      }
-    }
+    ctx.save();
+    ctx.translate(width / 2, height / 3);
+    ctx.scale(zoom, zoom);
+    ctx.translate(cam.x, cam.y);
 
-    // Connection status indicator
+    renderScene(ctx, officeMap, 0, 0);
+
+    ctx.restore();
+
+    // Connection status indicator (drawn outside transform)
     const status = connectionStatusRef.current;
     const statusColor =
       status === 'connected' ? '#22c55e' :
@@ -70,7 +44,7 @@ export default function IsometricOffice() {
     ctx.arc(width - 16, 16, 6, 0, Math.PI * 2);
     ctx.fillStyle = statusColor;
     ctx.fill();
-  }, [connectionStatusRef]);
+  }, [connectionStatusRef, officeMap]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -117,14 +91,22 @@ export default function IsometricOffice() {
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (!dragRef.current) return;
+    const zoom = zoomRef.current;
     cameraRef.current = {
-      x: dragRef.current.camX + (e.clientX - dragRef.current.startX),
-      y: dragRef.current.camY + (e.clientY - dragRef.current.startY),
+      x: dragRef.current.camX + (e.clientX - dragRef.current.startX) / zoom,
+      y: dragRef.current.camY + (e.clientY - dragRef.current.startY) / zoom,
     };
   }, []);
 
   const handleMouseUp = useCallback(() => {
     dragRef.current = null;
+  }, []);
+
+  // Zoom handler
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
+    zoomRef.current = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current + delta));
   }, []);
 
   return (
@@ -135,6 +117,7 @@ export default function IsometricOffice() {
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
+      onWheel={handleWheel}
     />
   );
 }
