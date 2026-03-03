@@ -23,6 +23,29 @@ const LABEL_FONT = '10px monospace';
 const LABEL_COLOR = '#ffffff';
 const QUESTIONING_COLOR = '#f1c40f';
 
+/** Compute screen position for an agent, interpolating during walks */
+export function getAgentScreenPos(
+  agent: AgentEntity,
+  offsetX: number,
+  offsetY: number,
+): { x: number; y: number } {
+  const from = tileToScreen(agent.tilePos.col, agent.tilePos.row);
+
+  if (agent.pathIndex < agent.path.length && agent.walkProgress > 0) {
+    const next = agent.path[agent.pathIndex];
+    const to = tileToScreen(next.col, next.row);
+    return {
+      x: offsetX + from.x + (to.x - from.x) * agent.walkProgress,
+      y: offsetY + (from.y + (to.y - from.y) * agent.walkProgress) - TILE_HEIGHT / 4,
+    };
+  }
+
+  return {
+    x: offsetX + from.x,
+    y: offsetY + from.y - TILE_HEIGHT / 4,
+  };
+}
+
 /** Render all agents onto the canvas */
 export function renderAgents(
   ctx: CanvasRenderingContext2D,
@@ -31,10 +54,7 @@ export function renderAgents(
   offsetY: number,
 ): void {
   for (const agent of agents) {
-    const { x, y } = tileToScreen(agent.tilePos.col, agent.tilePos.row);
-    const sx = offsetX + x;
-    // Position dot slightly above the tile centre (so it sits on the tile)
-    const sy = offsetY + y - TILE_HEIGHT / 4;
+    const { x: sx, y: sy } = getAgentScreenPos(agent, offsetX, offsetY);
 
     const color = agent.state === 'questioning'
       ? QUESTIONING_COLOR

@@ -244,6 +244,27 @@ Assets go in `client/public/assets/` and are served by Vite.
 | `client/src/office/Receptionist.ts` | CREATE — NPC logic | 7 |
 | `hooks/*` | No changes needed | — |
 
+## Design: Room-Per-Project
+
+Each project folder should get its own office room. The server already knows which project an agent is working in from hook event file paths.
+
+**Concept:**
+- Agents working in the same project folder share a room
+- Rooms start small (1-2 desks) and upgrade to larger rooms as more agents spawn in that project
+- Each room has a sign on the wall with the project/folder name
+- A solo Ralph engineer gets a small office; 10 Ralph iterations deep and the codemap room becomes a busy bullpen
+- This gives an instant visual read on where work is happening across all your projects
+
+**Implications for the plan:**
+- `OfficeMap.ts` needs to generate rooms dynamically per project, not a single fixed layout
+- `OfficeState` desk assignments become per-project (each room has its own desks)
+- Room sizing/upgrade logic: define 2-3 room templates (small/medium/large) and promote based on agent count
+- Exterior layout arranges rooms spatially — could be a corridor/floor plan or separate buildings
+
+This doesn't need to land in Phase 2 (start with a single room). The room-per-project split is a natural Phase 3+ evolution once agents are connected to desks.
+
+---
+
 ## Verification
 
 After each phase:

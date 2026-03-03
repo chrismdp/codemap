@@ -13,6 +13,10 @@ function makeAgent(overrides: Partial<AgentEntity> = {}): AgentEntity {
     waitingForInput: false,
     isThinking: true,
     lastActivity: Date.now(),
+    path: [],
+    pathIndex: 0,
+    walkProgress: 0,
+    walkSpeed: 3,
     ...overrides,
   };
 }

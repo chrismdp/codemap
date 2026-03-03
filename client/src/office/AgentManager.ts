@@ -1,9 +1,10 @@
-// Manages agent entities — syncs from server state (thinking agents + office state).
-// Phase 3: agents teleport to assigned desk position.
+// Manages agent entities — syncs from server state, updates walking animations.
+// Phase 4: agents walk from door → reception → desk.
 
 import type { AgentThinkingState, OfficeStateData } from '../types';
 import type { OfficeMap, GridPos } from './OfficeMap';
 import { createAgentEntity, resetColorIndex, type AgentEntity } from './AgentEntity';
+import { findPath, findNearestWalkable } from './Pathfinding';
 
 export class AgentManager {
   private agents = new Map<string, AgentEntity>();
@@ -13,7 +14,7 @@ export class AgentManager {
     this.officeMap = officeMap;
   }
 
-  /** Sync agent entities from server state. Creates new agents, updates existing, removes departed. */
+  /** Sync agent entities from server state. Creates new agents at door, updates existing, removes departed. */
   syncAgents(
     thinkingAgents: AgentThinkingState[],
     officeState: OfficeStateData,
@@ -36,13 +37,16 @@ export class AgentManager {
         existing.isThinking = serverAgent.isThinking;
         existing.lastActivity = serverAgent.lastActivity;
 
-        if (serverAgent.waitingForInput) {
-          existing.state = 'questioning';
-        } else if (serverAgent.isThinking) {
-          existing.state = 'working';
+        // Only update state for agents that have finished walking
+        if (existing.state === 'working' || existing.state === 'questioning') {
+          if (serverAgent.waitingForInput) {
+            existing.state = 'questioning';
+          } else if (serverAgent.isThinking) {
+            existing.state = 'working';
+          }
         }
       } else {
-        // New agent — place at desk
+        // New agent — spawn at door, will walk to desk
         const deskPos = this.getDeskPosition(deskNumber);
         if (!deskPos) continue;
 
@@ -50,7 +54,7 @@ export class AgentManager {
           serverAgent.agentId,
           serverAgent.displayName,
           deskNumber,
-          deskPos,
+          this.officeMap.door, // Start at door
         );
         agent.currentCommand = serverAgent.currentCommand;
         agent.toolInput = serverAgent.toolInput;
@@ -58,8 +62,14 @@ export class AgentManager {
         agent.isThinking = serverAgent.isThinking;
         agent.lastActivity = serverAgent.lastActivity;
 
-        if (serverAgent.waitingForInput) {
-          agent.state = 'questioning';
+        // Compute initial path: door → reception
+        const pathToReception = findPath(
+          this.officeMap,
+          this.officeMap.door,
+          this.officeMap.reception,
+        );
+        if (pathToReception && pathToReception.length > 0) {
+          agent.path = pathToReception;
         }
 
         this.agents.set(serverAgent.agentId, agent);
@@ -72,6 +82,63 @@ export class AgentManager {
         this.agents.delete(agentId);
       }
     }
+  }
+
+  /** Update walking agents each frame. deltaTime is in seconds. */
+  updateAgents(deltaTime: number): void {
+    for (const agent of this.agents.values()) {
+      if (agent.pathIndex >= agent.path.length) continue;
+
+      agent.walkProgress += agent.walkSpeed * deltaTime;
+
+      // Advance through tiles as walkProgress accumulates
+      while (agent.walkProgress >= 1 && agent.pathIndex < agent.path.length) {
+        agent.walkProgress -= 1;
+        agent.tilePos = { col: agent.path[agent.pathIndex].col, row: agent.path[agent.pathIndex].row };
+        agent.pathIndex++;
+      }
+
+      // Path completed — transition state
+      if (agent.pathIndex >= agent.path.length) {
+        agent.walkProgress = 0;
+        this.onPathComplete(agent);
+      }
+    }
+  }
+
+  /** Handle state transition when an agent finishes its current path */
+  private onPathComplete(agent: AgentEntity): void {
+    if (agent.state === 'arriving') {
+      // Arrived at reception — now walk to desk
+      agent.state = 'walking-to-desk';
+      const deskPos = this.getDeskPosition(agent.deskNumber);
+      if (!deskPos) {
+        this.arriveAtDesk(agent);
+        return;
+      }
+      const nearDesk = findNearestWalkable(this.officeMap, deskPos);
+      if (!nearDesk) {
+        this.arriveAtDesk(agent);
+        return;
+      }
+      const path = findPath(this.officeMap, agent.tilePos, nearDesk);
+      if (path && path.length > 0) {
+        agent.path = path;
+        agent.pathIndex = 0;
+        agent.walkProgress = 0;
+      } else {
+        // Can't path — arrive immediately
+        agent.tilePos = { col: nearDesk.col, row: nearDesk.row };
+        this.arriveAtDesk(agent);
+      }
+    } else if (agent.state === 'walking-to-desk') {
+      this.arriveAtDesk(agent);
+    }
+  }
+
+  /** Set agent to their desk state based on current server flags */
+  private arriveAtDesk(agent: AgentEntity): void {
+    agent.state = agent.waitingForInput ? 'questioning' : 'working';
   }
 
   /** Get all current agent entities */

@@ -79,6 +79,7 @@ export default function IsometricOffice() {
     if (!ctx) return;
 
     let running = true;
+    let lastTime = 0;
 
     function resize() {
       if (!canvas) return;
@@ -89,8 +90,12 @@ export default function IsometricOffice() {
     resize();
     window.addEventListener('resize', resize);
 
-    function loop() {
+    function loop(timestamp = 0) {
       if (!running || !ctx || !canvas) return;
+      const deltaTime = lastTime > 0 ? (timestamp - lastTime) / 1000 : 0;
+      lastTime = timestamp;
+
+      agentManagerRef.current.updateAgents(deltaTime);
       frameRef.current++;
       draw(ctx, canvas.width, canvas.height);
       requestAnimationFrame(loop);

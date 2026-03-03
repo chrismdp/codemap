@@ -1,5 +1,5 @@
 // Agent entity with state machine for the isometric office.
-// Phase 3: agents teleport to desk position (no walking yet).
+// Phase 4: agents walk from door → reception → desk.
 
 import type { GridPos } from './OfficeMap';
 
@@ -17,7 +17,7 @@ export interface AgentEntity {
   agentId: string;
   displayName: string;
   state: AgentState;
-  /** Current tile position (Phase 3: set directly to desk) */
+  /** Current tile position */
   tilePos: GridPos;
   /** Assigned desk number (1-based, from server OfficeState) */
   deskNumber: number;
@@ -33,27 +33,42 @@ export interface AgentEntity {
   isThinking: boolean;
   /** Timestamp of last activity */
   lastActivity: number;
+  /** Tiles to walk (excluding current tilePos, including destination) */
+  path: GridPos[];
+  /** Index of next tile to walk toward in path */
+  pathIndex: number;
+  /** 0→1 interpolation between tilePos and path[pathIndex] */
+  walkProgress: number;
+  /** Walking speed in tiles per second */
+  walkSpeed: number;
 }
 
 let nextColorIndex = 0;
 
-/** Create a new agent entity at the given desk position */
+/** Default walk speed (tiles per second) */
+export const DEFAULT_WALK_SPEED = 3;
+
+/** Create a new agent entity at the given start position */
 export function createAgentEntity(
   agentId: string,
   displayName: string,
   deskNumber: number,
-  deskPos: GridPos,
+  startPos: GridPos,
 ): AgentEntity {
   return {
     agentId,
     displayName,
-    state: 'working',
-    tilePos: { col: deskPos.col, row: deskPos.row },
+    state: 'arriving',
+    tilePos: { col: startPos.col, row: startPos.row },
     deskNumber,
     colorIndex: nextColorIndex++,
     waitingForInput: false,
     isThinking: false,
     lastActivity: Date.now(),
+    path: [],
+    pathIndex: 0,
+    walkProgress: 0,
+    walkSpeed: DEFAULT_WALK_SPEED,
   };
 }
 

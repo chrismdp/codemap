@@ -42,27 +42,38 @@ describe('AgentManager', () => {
       expect(agents[0].deskNumber).toBe(1);
     });
 
-    it('places agent at the correct desk tile position', () => {
+    it('new agent starts at door position', () => {
       manager.syncAgents(
         [makeThinkingAgent()],
         makeOfficeState({ 'agent-1': 1 }),
       );
 
       const agent = manager.getAgents()[0];
-      // Desk 1 is map.desks[0]
-      expect(agent.tilePos.col).toBe(map.desks[0].col);
-      expect(agent.tilePos.row).toBe(map.desks[0].row);
+      expect(agent.tilePos.col).toBe(map.door.col);
+      expect(agent.tilePos.row).toBe(map.door.row);
     });
 
-    it('places agent at desk 5 (second row)', () => {
+    it('new agent starts in arriving state', () => {
       manager.syncAgents(
         [makeThinkingAgent()],
-        makeOfficeState({ 'agent-1': 5 }),
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+
+      expect(manager.getAgents()[0].state).toBe('arriving');
+    });
+
+    it('new agent has path from door toward reception', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
       );
 
       const agent = manager.getAgents()[0];
-      expect(agent.tilePos.col).toBe(map.desks[4].col);
-      expect(agent.tilePos.row).toBe(map.desks[4].row);
+      expect(agent.path.length).toBeGreaterThan(0);
+      // Path ends at reception
+      const lastTile = agent.path[agent.path.length - 1];
+      expect(lastTile.col).toBe(map.reception.col);
+      expect(lastTile.row).toBe(map.reception.row);
     });
 
     it('ignores agents without desk assignments', () => {
@@ -131,22 +142,52 @@ describe('AgentManager', () => {
       expect(new Set(colors).size).toBe(colors.length);
     });
 
-    it('sets state to questioning when waitingForInput', () => {
+    it('does not override walking agent state to questioning', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      expect(manager.getAgents()[0].state).toBe('arriving');
+
+      // Re-sync with waitingForInput — walking agent keeps its state
       manager.syncAgents(
         [makeThinkingAgent({ waitingForInput: true })],
         makeOfficeState({ 'agent-1': 1 }),
       );
-
-      expect(manager.getAgents()[0].state).toBe('questioning');
+      expect(manager.getAgents()[0].state).toBe('arriving');
+      // But the flag is stored for when they arrive
+      expect(manager.getAgents()[0].waitingForInput).toBe(true);
     });
 
-    it('sets state to working when thinking', () => {
+    it('sets arrived agent state to questioning when waitingForInput', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Manually set to working (simulating finished walking)
+      agent.state = 'working';
+
+      manager.syncAgents(
+        [makeThinkingAgent({ waitingForInput: true })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      expect(agent.state).toBe('questioning');
+    });
+
+    it('sets arrived agent state to working when thinking', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'questioning';
+
       manager.syncAgents(
         [makeThinkingAgent({ isThinking: true, waitingForInput: false })],
         makeOfficeState({ 'agent-1': 1 }),
       );
-
-      expect(manager.getAgents()[0].state).toBe('working');
+      expect(agent.state).toBe('working');
     });
 
     it('does not create agent for invalid desk number', () => {
@@ -156,6 +197,133 @@ describe('AgentManager', () => {
       );
 
       expect(manager.getAgents()).toHaveLength(0);
+    });
+  });
+
+  describe('updateAgents — walking', () => {
+    it('advances walkProgress based on deltaTime', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      expect(agent.walkProgress).toBe(0);
+
+      manager.updateAgents(0.1); // 0.1s at 3 tiles/sec = 0.3 progress
+      expect(agent.walkProgress).toBeCloseTo(0.3, 1);
+    });
+
+    it('moves tilePos to next tile when walkProgress reaches 1', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      const firstPathTile = agent.path[0];
+
+      // Advance enough to reach the first tile (1/walkSpeed seconds)
+      manager.updateAgents(1 / agent.walkSpeed);
+      expect(agent.tilePos.col).toBe(firstPathTile.col);
+      expect(agent.tilePos.row).toBe(firstPathTile.row);
+    });
+
+    it('transitions from arriving to walking-to-desk at reception', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      expect(agent.state).toBe('arriving');
+
+      // Walk all the way through the arriving path
+      // Door to reception is 1 tile, so 1/walkSpeed seconds
+      const timeToReception = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(timeToReception + 0.01);
+
+      expect(agent.state).toBe('walking-to-desk');
+      expect(agent.tilePos.col).toBe(map.reception.col);
+      expect(agent.tilePos.row).toBe(map.reception.row);
+    });
+
+    it('has new path toward desk after reaching reception', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+
+      // Walk to reception
+      const timeToReception = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(timeToReception + 0.01);
+
+      expect(agent.state).toBe('walking-to-desk');
+      expect(agent.path.length).toBeGreaterThan(0);
+      expect(agent.pathIndex).toBe(0);
+    });
+
+    it('transitions to working after reaching desk', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+
+      // Walk to reception
+      const timeToReception = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(timeToReception + 0.001);
+      expect(agent.state).toBe('walking-to-desk');
+
+      // Walk to desk
+      const timeToDesk = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(timeToDesk + 0.001);
+      expect(agent.state).toBe('working');
+    });
+
+    it('transitions to questioning at desk if waitingForInput', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ waitingForInput: true })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+
+      // Walk to reception
+      const t1 = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(t1 + 0.001);
+
+      // Walk to desk
+      const t2 = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(t2 + 0.001);
+
+      expect(agent.state).toBe('questioning');
+    });
+
+    it('does not advance agent with no path', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Manually clear path to simulate an edge case
+      agent.path = [];
+      agent.pathIndex = 0;
+      const pos = { ...agent.tilePos };
+
+      manager.updateAgents(1);
+      expect(agent.tilePos.col).toBe(pos.col);
+      expect(agent.tilePos.row).toBe(pos.row);
+    });
+
+    it('does not move agent with zero deltaTime', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+
+      manager.updateAgents(0);
+      expect(agent.walkProgress).toBe(0);
+      expect(agent.tilePos.col).toBe(map.door.col);
+      expect(agent.tilePos.row).toBe(map.door.row);
     });
   });
 
