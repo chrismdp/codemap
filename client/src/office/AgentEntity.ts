@@ -1,5 +1,5 @@
 // Agent entity with state machine for the isometric office.
-// Phase 4: agents walk from door → reception → desk.
+// Phase 6: agents walk from door → reception → desk, and leave via door → bus stop.
 
 import type { GridPos } from './OfficeMap';
 
@@ -10,6 +10,7 @@ export type AgentState =
   | 'questioning'
   | 'sleeping'
   | 'leaving'
+  | 'walking-to-bus-stop'
   | 'waiting-at-bus-stop'
   | 'departed';
 

@@ -24,11 +24,14 @@ export default function IsometricOffice() {
     officeStateRef,
     thinkingVersionRef,
     officeStateVersionRef,
+    busDepartureRef,
+    busDepartureVersionRef,
   } = useFileActivity();
   const officeMap = useMemo(() => createOfficeMap(), []);
   const agentManagerRef = useRef(new AgentManager(officeMap));
   const lastThinkingVersionRef = useRef(0);
   const lastOfficeStateVersionRef = useRef(0);
+  const lastBusDepartureVersionRef = useRef(0);
 
   const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
     ctx.clearRect(0, 0, width, height);
@@ -46,6 +49,15 @@ export default function IsometricOffice() {
       );
       lastThinkingVersionRef.current = thinkingVersionRef.current;
       lastOfficeStateVersionRef.current = officeStateVersionRef.current;
+    }
+
+    // Handle bus departure events
+    if (lastBusDepartureVersionRef.current !== busDepartureVersionRef.current) {
+      const departure = busDepartureRef.current;
+      if (departure) {
+        agentManagerRef.current.handleBusDeparture(departure.agentIds);
+      }
+      lastBusDepartureVersionRef.current = busDepartureVersionRef.current;
     }
 
     const cam = cameraRef.current;
@@ -72,7 +84,7 @@ export default function IsometricOffice() {
     ctx.arc(width - 16, 16, 6, 0, Math.PI * 2);
     ctx.fillStyle = statusColor;
     ctx.fill();
-  }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, officeMap]);
+  }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, busDepartureRef, busDepartureVersionRef, officeMap]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

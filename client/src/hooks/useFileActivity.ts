@@ -17,6 +17,10 @@ export interface ActivityFeedEntry {
   timestamp: number;
 }
 
+export interface BusDepartureEvent {
+  agentIds: string[];
+}
+
 // Ref-based hook that NEVER triggers React re-renders
 // All data is stored in refs and read directly by the animation loop
 export function useFileActivity(): {
@@ -27,6 +31,8 @@ export function useFileActivity(): {
   thinkingVersionRef: MutableRefObject<number>;
   officeStateRef: MutableRefObject<OfficeStateData>;
   officeStateVersionRef: MutableRefObject<number>;
+  busDepartureRef: MutableRefObject<BusDepartureEvent | null>;
+  busDepartureVersionRef: MutableRefObject<number>;
   connectionStatusRef: MutableRefObject<ConnectionStatus>;
 } {
   const recentActivityRef = useRef<FileActivityEvent | null>(null);
@@ -39,6 +45,9 @@ export function useFileActivity(): {
   // Office state (desk assignments, bus stop queue)
   const officeStateRef = useRef<OfficeStateData>({ deskAssignments: {}, busStopQueue: [] });
   const officeStateVersionRef = useRef(0);
+  // Bus departure events (4am bus)
+  const busDepartureRef = useRef<BusDepartureEvent | null>(null);
+  const busDepartureVersionRef = useRef(0);
   // Connection status for UI indicator
   const connectionStatusRef = useRef<ConnectionStatus>('connecting');
 
@@ -125,6 +134,9 @@ export function useFileActivity(): {
         } else if (message.type === 'office-state') {
           officeStateRef.current = message.data as OfficeStateData;
           officeStateVersionRef.current++;
+        } else if (message.type === 'bus-departure') {
+          busDepartureRef.current = message.data as BusDepartureEvent;
+          busDepartureVersionRef.current++;
         }
       } catch (err) {
         console.error('Failed to parse message:', err);
@@ -153,6 +165,8 @@ export function useFileActivity(): {
     thinkingVersionRef,
     officeStateRef,
     officeStateVersionRef,
+    busDepartureRef,
+    busDepartureVersionRef,
     connectionStatusRef,
   };
 }

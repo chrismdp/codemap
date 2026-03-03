@@ -14,8 +14,11 @@ function makeThinkingAgent(overrides: Partial<AgentThinkingState> = {}): AgentTh
   };
 }
 
-function makeOfficeState(assignments: Record<string, number> = {}): OfficeStateData {
-  return { deskAssignments: assignments, busStopQueue: [] };
+function makeOfficeState(
+  assignments: Record<string, number> = {},
+  busStopQueue: string[] = [],
+): OfficeStateData {
+  return { deskAssignments: assignments, busStopQueue };
 }
 
 describe('AgentManager', () => {
@@ -421,6 +424,178 @@ describe('AgentManager', () => {
 
     it('returns undefined for unknown ID', () => {
       expect(manager.getAgent('nonexistent')).toBeUndefined();
+    });
+  });
+
+  describe('leaving / bus stop', () => {
+    it('transitions working agent to leaving when it appears in busStopQueue', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'working';
+      // Simulate being at desk (not at door)
+      agent.tilePos = { col: map.desks[0].col + 1, row: map.desks[0].row };
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      // Re-sync with agent in bus stop queue (desk released on server)
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false })],
+        makeOfficeState({ 'agent-1': 1 }, ['agent-1']),
+      );
+
+      expect(agent.state).toBe('leaving');
+      expect(agent.path.length).toBeGreaterThan(0);
+    });
+
+    it('transitions sleeping agent to leaving when it appears in busStopQueue', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'sleeping';
+      // Simulate being at desk (not at door)
+      agent.tilePos = { col: map.desks[0].col + 1, row: map.desks[0].row };
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false })],
+        makeOfficeState({ 'agent-1': 1 }, ['agent-1']),
+      );
+
+      expect(agent.state).toBe('leaving');
+    });
+
+    it('leaving agent has path toward the door', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Simulate being at desk
+      agent.state = 'working';
+      agent.tilePos = { col: map.desks[0].col + 1, row: map.desks[0].row }; // next to desk (walkable)
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false })],
+        makeOfficeState({ 'agent-1': 1 }, ['agent-1']),
+      );
+
+      expect(agent.state).toBe('leaving');
+      // Path should end at door
+      const lastTile = agent.path[agent.path.length - 1];
+      expect(lastTile.col).toBe(map.door.col);
+      expect(lastTile.row).toBe(map.door.row);
+    });
+
+    it('transitions from leaving to walking-to-bus-stop after reaching door', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Put agent at door, in leaving state with empty path (just arrived)
+      agent.state = 'leaving';
+      agent.tilePos = { col: map.door.col, row: map.door.row };
+      agent.path = [{ col: map.door.col, row: map.door.row }];
+      agent.pathIndex = 0;
+
+      // Walk to complete path
+      const t = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(t + 0.001);
+
+      expect(agent.state).toBe('walking-to-bus-stop');
+      expect(agent.path.length).toBeGreaterThan(0);
+      // Path should end at bus stop
+      const lastTile = agent.path[agent.path.length - 1];
+      expect(lastTile.col).toBe(map.busStop.col);
+      expect(lastTile.row).toBe(map.busStop.row);
+    });
+
+    it('transitions from walking-to-bus-stop to waiting-at-bus-stop at bus stop', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Put agent near bus stop
+      agent.state = 'walking-to-bus-stop';
+      agent.tilePos = { col: map.busStop.col, row: map.busStop.row + 1 };
+      agent.path = [{ col: map.busStop.col, row: map.busStop.row }];
+      agent.pathIndex = 0;
+
+      const t = agent.path.length / agent.walkSpeed;
+      manager.updateAgents(t + 0.001);
+
+      expect(agent.state).toBe('waiting-at-bus-stop');
+    });
+
+    it('does not transition arriving agent to leaving even if in busStopQueue', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }, ['agent-1']),
+      );
+      const agent = manager.getAgents()[0];
+      // New agents should still arrive normally
+      expect(agent.state).toBe('arriving');
+    });
+
+    it('handleBusDeparture marks waiting agents as departed and removes them', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'waiting-at-bus-stop';
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.handleBusDeparture(['agent-1']);
+
+      expect(manager.getAgents()).toHaveLength(0);
+    });
+
+    it('handleBusDeparture only removes agents in the departure list', () => {
+      manager.syncAgents(
+        [
+          makeThinkingAgent({ agentId: 'a1', displayName: 'Claude 1' }),
+          makeThinkingAgent({ agentId: 'a2', displayName: 'Claude 2' }),
+        ],
+        makeOfficeState({ a1: 1, a2: 2 }),
+      );
+
+      const a1 = manager.getAgent('a1')!;
+      a1.state = 'waiting-at-bus-stop';
+      a1.path = [];
+
+      manager.handleBusDeparture(['a1']);
+
+      expect(manager.getAgent('a1')).toBeUndefined();
+      expect(manager.getAgent('a2')).toBeDefined();
+    });
+
+    it('does not transition leaving/walking-to-bus-stop agents on re-sync', () => {
+      manager.syncAgents(
+        [makeThinkingAgent()],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'leaving';
+      agent.path = [{ col: 5, row: 3 }]; // walking toward door
+
+      // Re-sync should not change state
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: true })],
+        makeOfficeState({ 'agent-1': 1 }, ['agent-1']),
+      );
+
+      expect(agent.state).toBe('leaving');
     });
   });
 
