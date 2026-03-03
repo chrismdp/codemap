@@ -108,6 +108,23 @@ describe('BubbleRenderer', () => {
     expect(fillTextCalls).toHaveLength(0);
   });
 
+  it('draws waiting dots for waiting-at-bus-stop agents', () => {
+    renderBubbles(ctx, [makeAgent({ state: 'waiting-at-bus-stop' })], 0, 0, 0);
+    const fillTextCalls = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls;
+    const texts = fillTextCalls.map((c: unknown[]) => c[0] as string);
+    expect(texts.some((t) => t === '.')).toBe(true);
+  });
+
+  it('uses elapsedTime for waiting-at-bus-stop animation — different times differ', () => {
+    const ctx1 = createMockCtx();
+    const ctx2 = createMockCtx();
+    renderBubbles(ctx1, [makeAgent({ state: 'waiting-at-bus-stop' })], 0, 0, 0);
+    renderBubbles(ctx2, [makeAgent({ state: 'waiting-at-bus-stop' })], 0, 0, 1.0);
+    const y1 = (ctx1.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[2]);
+    const y2 = (ctx2.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[2]);
+    expect(y1).not.toEqual(y2);
+  });
+
   it('renders bubbles for multiple agents', () => {
     const agents = [
       makeAgent({ agentId: 'a1', state: 'working', currentCommand: 'Read', toolInput: 'a.ts' }),

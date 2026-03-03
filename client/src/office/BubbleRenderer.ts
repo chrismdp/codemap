@@ -33,6 +33,8 @@ export function renderBubbles(
       drawQuestioningBubble(ctx, agent, offsetX, offsetY);
     } else if (agent.state === 'sleeping') {
       drawSleepingZzz(ctx, agent, offsetX, offsetY, elapsedTime);
+    } else if (agent.state === 'waiting-at-bus-stop') {
+      drawWaitingDots(ctx, agent, offsetX, offsetY, elapsedTime);
     }
     // No bubbles for arriving, walking-to-desk, leaving, etc.
   }
@@ -94,6 +96,35 @@ function drawSleepingZzz(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = colors.text;
     ctx.fillText('z', sx + floatX, sy + BUBBLE_OFFSET_Y + floatY - 6);
+    ctx.restore();
+  }
+}
+
+/** Floating "..." dots above agent waiting at bus stop.
+ *  Three dots appear sequentially in a gentle loop, like a loading indicator. */
+function drawWaitingDots(
+  ctx: CanvasRenderingContext2D,
+  agent: AgentEntity,
+  offsetX: number,
+  offsetY: number,
+  elapsedTime: number,
+): void {
+  const { x: sx, y: sy } = getAgentScreenPos(agent, offsetX, offsetY);
+
+  // Three dots with staggered phase, cycling every ~3s
+  for (let i = 0; i < 3; i++) {
+    const phase = (elapsedTime * 2.0 + i * 0.8) % (Math.PI * 2);
+    const floatY = Math.sin(phase) * 3;
+    const dotX = sx + (i - 1) * 6;
+    const alpha = 0.4 + Math.sin(phase) * 0.4;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#aaaaaa';
+    ctx.fillText('.', dotX, sy + BUBBLE_OFFSET_Y + floatY - 4);
     ctx.restore();
   }
 }

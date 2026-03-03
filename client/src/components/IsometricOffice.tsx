@@ -6,6 +6,7 @@ import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
 import { Receptionist, renderReceptionist } from '../office/Receptionist';
+import { renderBusStopFurniture } from '../office/BusStop';
 import { zoomAtPoint, clampZoom, ZOOM_STEP } from '../office/Camera';
 
 const BG_COLOR = '#1a1a2e';
@@ -70,6 +71,7 @@ export default function IsometricOffice() {
     ctx.translate(cam.x, cam.y);
 
     renderScene(ctx, officeMap, 0, 0);
+    renderBusStopFurniture(ctx, officeMap.busStop, 0, 0);
     const agents = agentManagerRef.current.getAgents();
     renderReceptionist(ctx, receptionistRef.current.getState(), 0, 0, frameRef.current);
     renderAgents(ctx, agents, 0, 0);
