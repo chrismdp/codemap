@@ -137,20 +137,27 @@ describe('BubbleRenderer', () => {
     expect(BUBBLE_COLORS.sleeping).toBeDefined();
   });
 
-  it('uses frame parameter for sleeping animation', () => {
-    // Render at frame 0 and frame 30 — z positions should differ
+  it('uses elapsedTime (seconds) for sleeping animation — consistent rate', () => {
+    // After one full cycle (~2π/1.5 ≈ 4.189s), the first z should return
+    // to approximately the same position as at t=0.
+    const fullCycle = (2 * Math.PI) / 1.5; // ~4.189 seconds
+    const ctx0 = createMockCtx();
+    const ctxCycle = createMockCtx();
+    renderBubbles(ctx0, [makeAgent({ state: 'sleeping' })], 0, 0, 0);
+    renderBubbles(ctxCycle, [makeAgent({ state: 'sleeping' })], 0, 0, fullCycle);
+    const y0 = (ctx0.fillText as ReturnType<typeof vi.fn>).mock.calls[0][2] as number;
+    const yCycle = (ctxCycle.fillText as ReturnType<typeof vi.fn>).mock.calls[0][2] as number;
+    // Positions should be approximately equal after a full cycle
+    expect(Math.abs(y0 - yCycle)).toBeLessThan(0.01);
+  });
+
+  it('uses elapsedTime (seconds) for sleeping animation — different times differ', () => {
     const ctx1 = createMockCtx();
     const ctx2 = createMockCtx();
     renderBubbles(ctx1, [makeAgent({ state: 'sleeping' })], 0, 0, 0);
-    renderBubbles(ctx2, [makeAgent({ state: 'sleeping' })], 0, 0, 30);
-    const calls1 = (ctx1.fillText as ReturnType<typeof vi.fn>).mock.calls;
-    const calls2 = (ctx2.fillText as ReturnType<typeof vi.fn>).mock.calls;
-    // Both should render z characters but at different positions
-    expect(calls1.length).toBeGreaterThan(0);
-    expect(calls2.length).toBeGreaterThan(0);
-    // The y-positions of the z characters should differ between frames
-    const y1 = calls1.map((c: unknown[]) => c[2]);
-    const y2 = calls2.map((c: unknown[]) => c[2]);
+    renderBubbles(ctx2, [makeAgent({ state: 'sleeping' })], 0, 0, 1.0);
+    const y1 = (ctx1.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[2]);
+    const y2 = (ctx2.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[2]);
     expect(y1).not.toEqual(y2);
   });
 });

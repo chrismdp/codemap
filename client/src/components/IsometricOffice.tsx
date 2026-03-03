@@ -15,6 +15,7 @@ const ZOOM_STEP = 0.1;
 export default function IsometricOffice() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef(0);
+  const elapsedTimeRef = useRef(0);
   const cameraRef = useRef({ x: 0, y: 0 });
   const zoomRef = useRef(1);
   const dragRef = useRef<{ startX: number; startY: number; camX: number; camY: number } | null>(null);
@@ -74,7 +75,7 @@ export default function IsometricOffice() {
     const agents = agentManagerRef.current.getAgents();
     renderReceptionist(ctx, receptionistRef.current.getState(), 0, 0, frameRef.current);
     renderAgents(ctx, agents, 0, 0);
-    renderBubbles(ctx, agents, 0, 0, frameRef.current);
+    renderBubbles(ctx, agents, 0, 0, elapsedTimeRef.current);
 
     ctx.restore();
 
@@ -115,6 +116,7 @@ export default function IsometricOffice() {
 
       agentManagerRef.current.updateAgents(deltaTime);
       receptionistRef.current.update(agentManagerRef.current.getAgents(), deltaTime);
+      elapsedTimeRef.current += deltaTime;
       frameRef.current++;
       draw(ctx, canvas.width, canvas.height);
       requestAnimationFrame(loop);

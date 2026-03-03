@@ -24,7 +24,7 @@ export function renderBubbles(
   agents: AgentEntity[],
   offsetX: number,
   offsetY: number,
-  frame: number,
+  elapsedTime: number,
 ): void {
   for (const agent of agents) {
     if (agent.state === 'working') {
@@ -32,7 +32,7 @@ export function renderBubbles(
     } else if (agent.state === 'questioning') {
       drawQuestioningBubble(ctx, agent, offsetX, offsetY);
     } else if (agent.state === 'sleeping') {
-      drawSleepingZzz(ctx, agent, offsetX, offsetY, frame);
+      drawSleepingZzz(ctx, agent, offsetX, offsetY, elapsedTime);
     }
     // No bubbles for arriving, walking-to-desk, leaving, etc.
   }
@@ -66,20 +66,22 @@ function drawQuestioningBubble(
   drawSpeechBubble(ctx, sx, sy + BUBBLE_OFFSET_Y, '?', BUBBLE_COLORS.questioning);
 }
 
-/** Floating "z z z" animation above sleeping agent */
+/** Floating "z z z" animation above sleeping agent.
+ *  elapsedTime is in seconds — animation speed is framerate-independent. */
 function drawSleepingZzz(
   ctx: CanvasRenderingContext2D,
   agent: AgentEntity,
   offsetX: number,
   offsetY: number,
-  frame: number,
+  elapsedTime: number,
 ): void {
   const { x: sx, y: sy } = getAgentScreenPos(agent, offsetX, offsetY);
   const colors = BUBBLE_COLORS.sleeping;
 
-  // Three z's at different phases, floating upward
+  // Three z's at different phases, floating upward.
+  // 1.5 rad/s gives a gentle ~4.2s full cycle.
   for (let i = 0; i < 3; i++) {
-    const phase = (frame * 0.05 + i * 1.2) % (Math.PI * 2);
+    const phase = (elapsedTime * 1.5 + i * 1.2) % (Math.PI * 2);
     const floatY = Math.sin(phase) * 4 - i * 8;
     const floatX = i * 6 - 6;
     const alpha = 0.5 + Math.sin(phase) * 0.3;
