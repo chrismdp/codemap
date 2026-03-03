@@ -76,12 +76,6 @@ export function renderAgents(
     ctx.fillStyle = LABEL_COLOR;
     ctx.fillText(agent.displayName, sx, sy - DOT_RADIUS - 2);
 
-    // Draw tool name below dot (if working)
-    if (agent.currentCommand) {
-      ctx.font = '8px monospace';
-      ctx.fillStyle = '#aaaaaa';
-      ctx.textBaseline = 'top';
-      ctx.fillText(agent.currentCommand, sx, sy + DOT_RADIUS + 2);
-    }
+    // Tool name display moved to BubbleRenderer (Phase 5)
   }
 }

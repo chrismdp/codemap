@@ -1,10 +1,13 @@
 // Manages agent entities — syncs from server state, updates walking animations.
-// Phase 4: agents walk from door → reception → desk.
+// Phase 5: agents sleep after 60s idle, wake on new activity.
 
 import type { AgentThinkingState, OfficeStateData } from '../types';
 import type { OfficeMap, GridPos } from './OfficeMap';
 import { createAgentEntity, resetColorIndex, type AgentEntity } from './AgentEntity';
 import { findPath, findNearestWalkable } from './Pathfinding';
+
+/** Seconds of no activity before agent falls asleep at desk */
+export const SLEEP_TIMEOUT = 60;
 
 export class AgentManager {
   private agents = new Map<string, AgentEntity>();
@@ -38,7 +41,7 @@ export class AgentManager {
         existing.lastActivity = serverAgent.lastActivity;
 
         // Only update state for agents that have finished walking
-        if (existing.state === 'working' || existing.state === 'questioning') {
+        if (existing.state === 'working' || existing.state === 'questioning' || existing.state === 'sleeping') {
           if (serverAgent.waitingForInput) {
             existing.state = 'questioning';
           } else if (serverAgent.isThinking) {
@@ -86,7 +89,17 @@ export class AgentManager {
 
   /** Update walking agents each frame. deltaTime is in seconds. */
   updateAgents(deltaTime: number): void {
+    const now = Date.now();
+
     for (const agent of this.agents.values()) {
+      // Check for idle → sleeping transition at desk
+      if (agent.state === 'working' && !agent.isThinking) {
+        const idleSeconds = (now - agent.lastActivity) / 1000;
+        if (idleSeconds >= SLEEP_TIMEOUT) {
+          agent.state = 'sleeping';
+        }
+      }
+
       if (agent.pathIndex >= agent.path.length) continue;
 
       agent.walkProgress += agent.walkSpeed * deltaTime;

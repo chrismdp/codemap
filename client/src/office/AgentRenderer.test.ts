@@ -66,17 +66,10 @@ describe('AgentRenderer', () => {
     );
   });
 
-  it('draws tool name when currentCommand is set', () => {
+  it('does not draw tool name (moved to BubbleRenderer)', () => {
     renderAgents(ctx, [makeAgent({ currentCommand: 'Read' })], 0, 0);
     const fillTextCalls = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls;
-    const toolCall = fillTextCalls.find((c: string[]) => c[0] === 'Read');
-    expect(toolCall).toBeDefined();
-  });
-
-  it('does not draw tool name when no currentCommand', () => {
-    renderAgents(ctx, [makeAgent({ currentCommand: undefined })], 0, 0);
-    const fillTextCalls = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls;
-    // Only name label, no tool
+    // Only name label, tool display is now in BubbleRenderer
     expect(fillTextCalls).toHaveLength(1);
     expect(fillTextCalls[0][0]).toBe('Claude 1');
   });

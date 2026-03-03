@@ -4,6 +4,7 @@ import { createOfficeMap } from '../office/OfficeMap';
 import { renderScene } from '../office/OfficeRenderer';
 import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
+import { renderBubbles } from '../office/BubbleRenderer';
 
 const BG_COLOR = '#1a1a2e';
 const MIN_ZOOM = 0.5;
@@ -56,7 +57,9 @@ export default function IsometricOffice() {
     ctx.translate(cam.x, cam.y);
 
     renderScene(ctx, officeMap, 0, 0);
-    renderAgents(ctx, agentManagerRef.current.getAgents(), 0, 0);
+    const agents = agentManagerRef.current.getAgents();
+    renderAgents(ctx, agents, 0, 0);
+    renderBubbles(ctx, agents, 0, 0, frameRef.current);
 
     ctx.restore();
 

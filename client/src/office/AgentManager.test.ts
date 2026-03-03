@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { AgentManager } from './AgentManager';
+import { AgentManager, SLEEP_TIMEOUT } from './AgentManager';
 import { resetColorIndex } from './AgentEntity';
 import { createOfficeMap, type OfficeMap } from './OfficeMap';
 import type { AgentThinkingState, OfficeStateData } from '../types';
@@ -324,6 +324,86 @@ describe('AgentManager', () => {
       expect(agent.walkProgress).toBe(0);
       expect(agent.tilePos.col).toBe(map.door.col);
       expect(agent.tilePos.row).toBe(map.door.row);
+    });
+  });
+
+  describe('sleeping state', () => {
+    it('transitions working agent to sleeping after idle timeout', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false, lastActivity: Date.now() - (SLEEP_TIMEOUT + 1) * 1000 })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      // Force to working state (simulate completed walk)
+      agent.state = 'working';
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.updateAgents(0.016); // one frame
+      expect(agent.state).toBe('sleeping');
+    });
+
+    it('does not sleep agent that is still thinking', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: true, lastActivity: Date.now() - (SLEEP_TIMEOUT + 1) * 1000 })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'working';
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.updateAgents(0.016);
+      expect(agent.state).toBe('working');
+    });
+
+    it('does not sleep agent with recent activity', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false, lastActivity: Date.now() })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'working';
+      agent.path = [];
+      agent.pathIndex = 0;
+
+      manager.updateAgents(0.016);
+      expect(agent.state).toBe('working');
+    });
+
+    it('wakes sleeping agent when server sends isThinking', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false, lastActivity: Date.now() - 120_000 })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'sleeping';
+
+      // Server sends new activity
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: true, lastActivity: Date.now() })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      expect(agent.state).toBe('working');
+    });
+
+    it('wakes sleeping agent to questioning when waitingForInput', () => {
+      manager.syncAgents(
+        [makeThinkingAgent({ isThinking: false, lastActivity: Date.now() - 120_000 })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      const agent = manager.getAgents()[0];
+      agent.state = 'sleeping';
+
+      manager.syncAgents(
+        [makeThinkingAgent({ waitingForInput: true, lastActivity: Date.now() })],
+        makeOfficeState({ 'agent-1': 1 }),
+      );
+      expect(agent.state).toBe('questioning');
+    });
+
+    it('SLEEP_TIMEOUT is 60 seconds', () => {
+      expect(SLEEP_TIMEOUT).toBe(60);
     });
   });
 
