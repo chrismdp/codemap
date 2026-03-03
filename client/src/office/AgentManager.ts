@@ -1,7 +1,7 @@
 // Manages agent entities — syncs from server state, updates walking animations.
 // Phase 6: agents leave via door to bus stop when session ends.
 
-import type { AgentThinkingState, OfficeStateData } from '../types';
+import type { AgentThinkingState } from '../types';
 import type { OfficeMap, GridPos } from './OfficeMap';
 import { createAgentEntity, resetColorIndex, type AgentEntity } from './AgentEntity';
 import { findPath, findNearestWalkable } from './Pathfinding';
@@ -20,10 +20,11 @@ export class AgentManager {
     this.officeMap = officeMap;
   }
 
-  /** Sync agent entities from server state. Creates new agents at door, updates existing, removes departed. */
+  /** Sync agent entities from server state. Creates new agents at door, updates existing, removes departed.
+   *  deskAssignments and busStopQueue are per-project slices extracted from the full OfficeStateData. */
   syncAgents(
     thinkingAgents: AgentThinkingState[],
-    officeState: OfficeStateData,
+    officeState: { deskAssignments: Record<string, number>; busStopQueue: string[] },
   ): void {
     const activeAgentIds = new Set<string>();
     const busStopSet = new Set(officeState.busStopQueue);

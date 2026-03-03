@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { OfficeState } from './office-state.js';
+import { OfficeState, extractProject } from './office-state.js';
 
 describe('OfficeState', () => {
   let state: OfficeState;
@@ -9,53 +9,70 @@ describe('OfficeState', () => {
   });
 
   describe('assignDesk', () => {
-    it('assigns desk 1 to the first agent', () => {
-      const desk = state.assignDesk('agent-1');
+    it('assigns desk 1 to the first agent in a project', () => {
+      const desk = state.assignDesk('agent-1', 'client');
       expect(desk).toBe(1);
     });
 
-    it('assigns sequential desks to different agents', () => {
-      state.assignDesk('agent-1');
-      const desk = state.assignDesk('agent-2');
+    it('assigns sequential desks within same project', () => {
+      state.assignDesk('agent-1', 'client');
+      const desk = state.assignDesk('agent-2', 'client');
       expect(desk).toBe(2);
     });
 
-    it('returns existing desk if agent already assigned', () => {
-      const first = state.assignDesk('agent-1');
-      const second = state.assignDesk('agent-1');
+    it('returns existing desk if agent already assigned in that project', () => {
+      const first = state.assignDesk('agent-1', 'server');
+      const second = state.assignDesk('agent-1', 'server');
       expect(first).toBe(1);
       expect(second).toBe(1);
     });
 
     it('fills gaps left by released desks', () => {
-      state.assignDesk('agent-1'); // desk 1
-      state.assignDesk('agent-2'); // desk 2
-      state.assignDesk('agent-3'); // desk 3
+      state.assignDesk('agent-1', 'client'); // desk 1
+      state.assignDesk('agent-2', 'client'); // desk 2
+      state.assignDesk('agent-3', 'client'); // desk 3
       state.releaseDesk('agent-2'); // free desk 2
-      const desk = state.assignDesk('agent-4');
+      const desk = state.assignDesk('agent-4', 'client');
       expect(desk).toBe(2); // fills the gap
     });
 
-    it('returns null when all 10 desks are occupied', () => {
+    it('returns null when all 10 desks in a project are occupied', () => {
       for (let i = 1; i <= 10; i++) {
-        state.assignDesk(`agent-${i}`);
+        state.assignDesk(`agent-${i}`, 'client');
       }
-      const desk = state.assignDesk('agent-11');
+      const desk = state.assignDesk('agent-11', 'client');
       expect(desk).toBeNull();
     });
 
-    it('assigns all 10 desks sequentially', () => {
+    it('assigns all 10 desks sequentially within a project', () => {
       const desks: number[] = [];
       for (let i = 1; i <= 10; i++) {
-        desks.push(state.assignDesk(`agent-${i}`)!);
+        desks.push(state.assignDesk(`agent-${i}`, 'server')!);
       }
       expect(desks).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
+
+    it('assigns desk 1 independently in different projects', () => {
+      const deskA = state.assignDesk('agent-1', 'client');
+      const deskB = state.assignDesk('agent-2', 'server');
+      expect(deskA).toBe(1);
+      expect(deskB).toBe(1);
+    });
+
+    it('each project has its own desk pool', () => {
+      // Fill up client project
+      for (let i = 1; i <= 10; i++) {
+        state.assignDesk(`agent-c${i}`, 'client');
+      }
+      // Server project still has desks available
+      const desk = state.assignDesk('agent-s1', 'server');
+      expect(desk).toBe(1);
     });
   });
 
   describe('releaseDesk', () => {
     it('returns true when releasing an assigned desk', () => {
-      state.assignDesk('agent-1');
+      state.assignDesk('agent-1', 'client');
       expect(state.releaseDesk('agent-1')).toBe(true);
     });
 
@@ -64,10 +81,17 @@ describe('OfficeState', () => {
     });
 
     it('allows reassignment after release', () => {
-      state.assignDesk('agent-1');
+      state.assignDesk('agent-1', 'client');
       state.releaseDesk('agent-1');
-      const desk = state.assignDesk('agent-2');
+      const desk = state.assignDesk('agent-2', 'client');
       expect(desk).toBe(1);
+    });
+
+    it('releases desk across projects (searches all)', () => {
+      state.assignDesk('agent-1', 'client');
+      state.assignDesk('agent-2', 'server');
+      expect(state.releaseDesk('agent-2')).toBe(true);
+      expect(state.getDeskForAgent('agent-2')).toBeNull();
     });
   });
 
@@ -110,31 +134,34 @@ describe('OfficeState', () => {
   describe('getState', () => {
     it('returns empty state initially', () => {
       const s = state.getState();
-      expect(s).toEqual({ deskAssignments: {}, busStopQueue: [] });
+      expect(s).toEqual({ projects: {}, busStopQueue: [] });
     });
 
-    it('returns current desk assignments as Record', () => {
-      state.assignDesk('agent-1');
-      state.assignDesk('agent-2');
+    it('returns per-project desk assignments', () => {
+      state.assignDesk('agent-1', 'client');
+      state.assignDesk('agent-2', 'server');
       const s = state.getState();
-      expect(s.deskAssignments).toEqual({ 'agent-1': 1, 'agent-2': 2 });
+      expect(s.projects).toEqual({
+        client: { deskAssignments: { 'agent-1': 1 } },
+        server: { deskAssignments: { 'agent-2': 1 } },
+      });
     });
 
     it('reflects released desks', () => {
-      state.assignDesk('agent-1');
-      state.assignDesk('agent-2');
+      state.assignDesk('agent-1', 'client');
+      state.assignDesk('agent-2', 'client');
       state.releaseDesk('agent-1');
       const s = state.getState();
-      expect(s.deskAssignments).toEqual({ 'agent-2': 2 });
+      expect(s.projects.client.deskAssignments).toEqual({ 'agent-2': 2 });
     });
 
     it('returns a snapshot (not live reference)', () => {
-      state.assignDesk('agent-1');
+      state.assignDesk('agent-1', 'client');
       const s1 = state.getState();
-      state.assignDesk('agent-2');
+      state.assignDesk('agent-2', 'client');
       const s2 = state.getState();
-      expect(Object.keys(s1.deskAssignments)).toHaveLength(1);
-      expect(Object.keys(s2.deskAssignments)).toHaveLength(2);
+      expect(Object.keys(s1.projects.client.deskAssignments)).toHaveLength(1);
+      expect(Object.keys(s2.projects.client.deskAssignments)).toHaveLength(2);
     });
   });
 
@@ -144,8 +171,36 @@ describe('OfficeState', () => {
     });
 
     it('returns desk number for assigned agent', () => {
-      state.assignDesk('agent-1');
+      state.assignDesk('agent-1', 'client');
       expect(state.getDeskForAgent('agent-1')).toBe(1);
+    });
+
+    it('finds agent across projects', () => {
+      state.assignDesk('agent-1', 'server');
+      expect(state.getDeskForAgent('agent-1')).toBe(1);
+    });
+  });
+
+  describe('getProjectForAgent', () => {
+    it('returns null for unknown agent', () => {
+      expect(state.getProjectForAgent('agent-1')).toBeNull();
+    });
+
+    it('returns project ID for assigned agent', () => {
+      state.assignDesk('agent-1', 'client');
+      expect(state.getProjectForAgent('agent-1')).toBe('client');
+    });
+  });
+
+  describe('getProjects', () => {
+    it('returns empty array initially', () => {
+      expect(state.getProjects()).toEqual([]);
+    });
+
+    it('returns all project IDs', () => {
+      state.assignDesk('agent-1', 'client');
+      state.assignDesk('agent-2', 'server');
+      expect(state.getProjects().sort()).toEqual(['client', 'server']);
     });
   });
 
@@ -184,10 +239,54 @@ describe('OfficeState', () => {
       expect(state.getState().busStopQueue).toEqual([]);
     });
   });
+
+  describe('loadProjectDesks', () => {
+    it('restores per-project desk assignments', () => {
+      state.loadProjectDesks({
+        client: { deskAssignments: { 'agent-1': 1, 'agent-2': 3 } },
+        server: { deskAssignments: { 'agent-3': 2 } },
+      });
+      expect(state.getDeskForAgent('agent-1')).toBe(1);
+      expect(state.getDeskForAgent('agent-2')).toBe(3);
+      expect(state.getDeskForAgent('agent-3')).toBe(2);
+      expect(state.getProjectForAgent('agent-1')).toBe('client');
+      expect(state.getProjectForAgent('agent-3')).toBe('server');
+    });
+
+    it('replaces existing state', () => {
+      state.assignDesk('agent-old', 'client');
+      state.loadProjectDesks({
+        server: { deskAssignments: { 'agent-new': 1 } },
+      });
+      expect(state.getDeskForAgent('agent-old')).toBeNull();
+      expect(state.getDeskForAgent('agent-new')).toBe(1);
+    });
+  });
+});
+
+describe('extractProject', () => {
+  it('extracts first path segment as project', () => {
+    expect(extractProject('client/src/App.tsx')).toBe('client');
+    expect(extractProject('server/src/index.ts')).toBe('server');
+    expect(extractProject('hooks/thinking-hook.sh')).toBe('hooks');
+  });
+
+  it('returns "root" for root-level files', () => {
+    expect(extractProject('CLAUDE.md')).toBe('root');
+    expect(extractProject('package.json')).toBe('root');
+  });
+
+  it('returns "root" for empty or dot paths', () => {
+    expect(extractProject('')).toBe('root');
+    expect(extractProject('.')).toBe('root');
+  });
+
+  it('handles deeply nested paths', () => {
+    expect(extractProject('client/src/office/OfficeMap.ts')).toBe('client');
+  });
 });
 
 describe('msUntilNext4am', () => {
-  // Import the function - we'll test the extracted utility
   function msUntilNext4am(now: Date): number {
     const next4am = new Date(now);
     next4am.setHours(4, 0, 0, 0);
@@ -200,13 +299,12 @@ describe('msUntilNext4am', () => {
   it('returns time until 4am when before 4am', () => {
     const now = new Date('2026-03-03T02:00:00');
     const ms = msUntilNext4am(now);
-    expect(ms).toBe(2 * 60 * 60 * 1000); // 2 hours
+    expect(ms).toBe(2 * 60 * 60 * 1000);
   });
 
   it('returns ~24 hours when just after 4am', () => {
     const now = new Date('2026-03-03T04:00:01');
     const ms = msUntilNext4am(now);
-    // Should be about 23h59m59s
     expect(ms).toBeGreaterThan(23 * 60 * 60 * 1000);
     expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
   });
@@ -214,18 +312,18 @@ describe('msUntilNext4am', () => {
   it('returns next day 4am when at exactly 4am', () => {
     const now = new Date('2026-03-03T04:00:00');
     const ms = msUntilNext4am(now);
-    expect(ms).toBe(24 * 60 * 60 * 1000); // exactly 24 hours
+    expect(ms).toBe(24 * 60 * 60 * 1000);
   });
 
   it('returns correct time from afternoon', () => {
     const now = new Date('2026-03-03T15:00:00');
     const ms = msUntilNext4am(now);
-    expect(ms).toBe(13 * 60 * 60 * 1000); // 13 hours
+    expect(ms).toBe(13 * 60 * 60 * 1000);
   });
 
   it('returns correct time from midnight', () => {
     const now = new Date('2026-03-03T00:00:00');
     const ms = msUntilNext4am(now);
-    expect(ms).toBe(4 * 60 * 60 * 1000); // 4 hours
+    expect(ms).toBe(4 * 60 * 60 * 1000);
   });
 });

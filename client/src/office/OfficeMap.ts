@@ -1,6 +1,6 @@
 // Office tile grid definition
-// Defines the layout of the isometric office: tile types, desk positions,
-// and named landmarks (door, reception, bus stop).
+// Defines room templates of different sizes and generates OfficeMap instances.
+// Each project folder gets its own room based on agent count.
 
 export const MAX_DESKS = 10;
 
@@ -21,6 +21,8 @@ export interface GridPos {
   row: number;
 }
 
+export type RoomSize = 'small' | 'medium' | 'large';
+
 export interface OfficeMap {
   grid: TileType[][];
   rows: number;
@@ -29,6 +31,7 @@ export interface OfficeMap {
   door: GridPos;
   reception: GridPos;
   busStop: GridPos;
+  projectId?: string;
   isWalkable: (pos: GridPos) => boolean;
 }
 
@@ -42,128 +45,200 @@ const WALKABLE = new Set<TileType>([
   TileType.Grass,
 ]);
 
-// Grid layout (16 cols × 14 rows)
-//
-// Row  0:  grass  grass  grass  ... road road road ...  grass
-// Row  1:  grass  grass  grass  ... road road road ...  grass
-// Row  2:  grass  sidewalk ........sidewalk..........  grass
-// Row  3:  grass  wall  wall  wall  wall  DOOR wall  wall  wall  wall  wall  grass
-// Row  4:  grass  wall  floor floor RECEP floor floor floor floor floor wall  grass
-// Row  5:  grass  wall  DESK  floor DESK  floor DESK  floor DESK  floor wall  grass
-// Row  6:  grass  wall  floor floor floor floor floor floor floor floor wall  grass
-// Row  7:  grass  wall  DESK  floor DESK  floor DESK  floor DESK  floor wall  grass
-// Row  8:  grass  wall  floor floor floor floor floor floor floor floor wall  grass
-// Row  9:  grass  wall  DESK  floor DESK  floor floor floor floor floor wall  grass
-// Row 10:  grass  wall  wall  wall  wall  wall  wall  wall  wall  wall  wall  grass
-// Row 11:  grass  grass  grass  grass  ... BUS  grass  grass  grass  grass  grass
-//
-// Desks arranged in 3 rows of 4/4/2 = 10 total
+/** Select room size based on desk count needed */
+export function selectRoomSize(deskCount: number): RoomSize {
+  if (deskCount <= 2) return 'small';
+  if (deskCount <= 5) return 'medium';
+  return 'large';
+}
 
-const COLS = 12;
-const ROWS = 12;
+// ---------------------------------------------------------------------------
+// Small room (2 desks): 8 cols × 9 rows
+// ---------------------------------------------------------------------------
+//  c0    c1    c2    c3    c4    c5    c6    c7
+// r0: grass road  road  road  road  road  road  grass
+// r1: grass road  road  BUS   road  road  road  grass
+// r2: side  side  side  side  side  side  side  side
+// r3: grass wall  wall  DOOR  wall  wall  wall  grass
+// r4: grass wall  floor RECEP floor floor wall  grass
+// r5: grass wall  DESK  floor DESK  floor wall  grass
+// r6: grass wall  floor floor floor floor wall  grass
+// r7: grass wall  wall  wall  wall  wall  wall  grass
+// r8: grass grass grass grass grass grass grass grass
 
-function buildGrid(): TileType[][] {
-  const g: TileType[][] = Array.from({ length: ROWS }, () =>
-    Array(COLS).fill(TileType.Grass)
-  );
+function buildSmallGrid(): { grid: TileType[][]; desks: GridPos[]; door: GridPos; reception: GridPos; busStop: GridPos } {
+  const COLS = 8, ROWS = 9;
+  const g: TileType[][] = Array.from({ length: ROWS }, () => Array(COLS).fill(TileType.Grass));
+
+  // Road (rows 0-1, cols 1-6)
+  for (let r = 0; r <= 1; r++) for (let c = 1; c <= 6; c++) g[r][c] = TileType.Road;
+  g[1][3] = TileType.BusStop;
+
+  // Sidewalk (row 2, cols 0-7)
+  for (let c = 0; c < COLS; c++) g[2][c] = TileType.Sidewalk;
+
+  // Walls (rows 3-7, cols 1 and 6)
+  for (let r = 3; r <= 7; r++) { g[r][1] = TileType.Wall; g[r][6] = TileType.Wall; }
+  for (let c = 1; c <= 6; c++) { g[3][c] = TileType.Wall; g[7][c] = TileType.Wall; }
+
+  // Door
+  g[3][3] = TileType.Door;
+
+  // Floor (rows 4-6, cols 2-5)
+  for (let r = 4; r <= 6; r++) for (let c = 2; c <= 5; c++) g[r][c] = TileType.Floor;
+
+  // Reception
+  g[4][3] = TileType.Reception;
+
+  // Desks
+  g[5][2] = TileType.Desk;
+  g[5][4] = TileType.Desk;
+
+  return {
+    grid: g,
+    desks: [{ col: 2, row: 5 }, { col: 4, row: 5 }],
+    door: { col: 3, row: 3 },
+    reception: { col: 3, row: 4 },
+    busStop: { col: 3, row: 1 },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Medium room (5 desks): 10 cols × 10 rows
+// ---------------------------------------------------------------------------
+//  c0    c1    c2    c3    c4    c5    c6    c7    c8    c9
+// r0: grass road  road  road  road  road  road  road  road  grass
+// r1: grass road  road  road  BUS   road  road  road  road  grass
+// r2: side  side  side  side  side  side  side  side  side  side
+// r3: grass wall  wall  wall  DOOR  wall  wall  wall  wall  grass
+// r4: grass wall  floor floor RECEP floor floor floor wall  grass
+// r5: grass wall  DESK  floor DESK  floor DESK  floor wall  grass
+// r6: grass wall  floor floor floor floor floor floor wall  grass
+// r7: grass wall  DESK  floor DESK  floor floor floor wall  grass
+// r8: grass wall  wall  wall  wall  wall  wall  wall  wall  grass
+// r9: grass grass grass grass grass grass grass grass grass grass
+
+function buildMediumGrid(): { grid: TileType[][]; desks: GridPos[]; door: GridPos; reception: GridPos; busStop: GridPos } {
+  const COLS = 10, ROWS = 10;
+  const g: TileType[][] = Array.from({ length: ROWS }, () => Array(COLS).fill(TileType.Grass));
+
+  // Road (rows 0-1, cols 1-8)
+  for (let r = 0; r <= 1; r++) for (let c = 1; c <= 8; c++) g[r][c] = TileType.Road;
+  g[1][4] = TileType.BusStop;
+
+  // Sidewalk (row 2, cols 0-9)
+  for (let c = 0; c < COLS; c++) g[2][c] = TileType.Sidewalk;
+
+  // Walls (rows 3-8, cols 1 and 8)
+  for (let r = 3; r <= 8; r++) { g[r][1] = TileType.Wall; g[r][8] = TileType.Wall; }
+  for (let c = 1; c <= 8; c++) { g[3][c] = TileType.Wall; g[8][c] = TileType.Wall; }
+
+  // Door
+  g[3][4] = TileType.Door;
+
+  // Floor (rows 4-7, cols 2-7)
+  for (let r = 4; r <= 7; r++) for (let c = 2; c <= 7; c++) g[r][c] = TileType.Floor;
+
+  // Reception
+  g[4][4] = TileType.Reception;
+
+  // Desks - row 5: 3 desks, row 7: 2 desks = 5 total
+  g[5][2] = TileType.Desk; g[5][4] = TileType.Desk; g[5][6] = TileType.Desk;
+  g[7][2] = TileType.Desk; g[7][4] = TileType.Desk;
+
+  return {
+    grid: g,
+    desks: [
+      { col: 2, row: 5 }, { col: 4, row: 5 }, { col: 6, row: 5 },
+      { col: 2, row: 7 }, { col: 4, row: 7 },
+    ],
+    door: { col: 4, row: 3 },
+    reception: { col: 4, row: 4 },
+    busStop: { col: 4, row: 1 },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Large room (10 desks): 12 cols × 12 rows  (original layout)
+// ---------------------------------------------------------------------------
+
+function buildLargeGrid(): { grid: TileType[][]; desks: GridPos[]; door: GridPos; reception: GridPos; busStop: GridPos } {
+  const COLS = 12, ROWS = 12;
+  const g: TileType[][] = Array.from({ length: ROWS }, () => Array(COLS).fill(TileType.Grass));
 
   // Road strip (rows 0-1, cols 3-8)
-  for (let r = 0; r <= 1; r++) {
-    for (let c = 3; c <= 8; c++) {
-      g[r][c] = TileType.Road;
-    }
-  }
-
-  // Bus stop
+  for (let r = 0; r <= 1; r++) for (let c = 3; c <= 8; c++) g[r][c] = TileType.Road;
   g[1][5] = TileType.BusStop;
 
   // Sidewalk (row 2, cols 1-10)
-  for (let c = 1; c <= 10; c++) {
-    g[2][c] = TileType.Sidewalk;
-  }
+  for (let c = 1; c <= 10; c++) g[2][c] = TileType.Sidewalk;
 
   // Office walls (rows 3-10, cols 1 and 10 = side walls)
-  for (let r = 3; r <= 10; r++) {
-    g[r][1] = TileType.Wall;
-    g[r][10] = TileType.Wall;
-  }
-  // Top wall (row 3, cols 1-10)
-  for (let c = 1; c <= 10; c++) {
-    g[3][c] = TileType.Wall;
-  }
-  // Bottom wall (row 10, cols 1-10)
-  for (let c = 1; c <= 10; c++) {
-    g[10][c] = TileType.Wall;
-  }
+  for (let r = 3; r <= 10; r++) { g[r][1] = TileType.Wall; g[r][10] = TileType.Wall; }
+  for (let c = 1; c <= 10; c++) { g[3][c] = TileType.Wall; g[10][c] = TileType.Wall; }
 
-  // Door in front wall (row 3, col 5)
+  // Door
   g[3][5] = TileType.Door;
 
   // Floor fill (rows 4-9, cols 2-9)
-  for (let r = 4; r <= 9; r++) {
-    for (let c = 2; c <= 9; c++) {
-      g[r][c] = TileType.Floor;
-    }
-  }
+  for (let r = 4; r <= 9; r++) for (let c = 2; c <= 9; c++) g[r][c] = TileType.Floor;
 
-  // Reception (row 4, col 5) — just inside the door
+  // Reception
   g[4][5] = TileType.Reception;
 
-  // Desks — 3 rows of desks (rows 5, 7, 9), 4 per row for first two, 2 for last
-  // Row 5: cols 2, 4, 6, 8
-  g[5][2] = TileType.Desk;
-  g[5][4] = TileType.Desk;
-  g[5][6] = TileType.Desk;
-  g[5][8] = TileType.Desk;
+  // Desks — 3 rows of 4/4/2 = 10 total
+  g[5][2] = TileType.Desk; g[5][4] = TileType.Desk; g[5][6] = TileType.Desk; g[5][8] = TileType.Desk;
+  g[7][2] = TileType.Desk; g[7][4] = TileType.Desk; g[7][6] = TileType.Desk; g[7][8] = TileType.Desk;
+  g[9][2] = TileType.Desk; g[9][4] = TileType.Desk;
 
-  // Row 7: cols 2, 4, 6, 8
-  g[7][2] = TileType.Desk;
-  g[7][4] = TileType.Desk;
-  g[7][6] = TileType.Desk;
-  g[7][8] = TileType.Desk;
-
-  // Row 9: cols 2, 4
-  g[9][2] = TileType.Desk;
-  g[9][4] = TileType.Desk;
-
-  // Bottom exterior row (row 11) — grass with bus stop area already set via row 1
-
-  return g;
+  return {
+    grid: g,
+    desks: [
+      { col: 2, row: 5 }, { col: 4, row: 5 }, { col: 6, row: 5 }, { col: 8, row: 5 },
+      { col: 2, row: 7 }, { col: 4, row: 7 }, { col: 6, row: 7 }, { col: 8, row: 7 },
+      { col: 2, row: 9 }, { col: 4, row: 9 },
+    ],
+    door: { col: 5, row: 3 },
+    reception: { col: 5, row: 4 },
+    busStop: { col: 5, row: 1 },
+  };
 }
 
-export function createOfficeMap(): OfficeMap {
-  const grid = buildGrid();
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
 
-  const desks: GridPos[] = [
-    { col: 2, row: 5 },
-    { col: 4, row: 5 },
-    { col: 6, row: 5 },
-    { col: 8, row: 5 },
-    { col: 2, row: 7 },
-    { col: 4, row: 7 },
-    { col: 6, row: 7 },
-    { col: 8, row: 7 },
-    { col: 2, row: 9 },
-    { col: 4, row: 9 },
-  ];
+const builders: Record<RoomSize, () => ReturnType<typeof buildSmallGrid>> = {
+  small: buildSmallGrid,
+  medium: buildMediumGrid,
+  large: buildLargeGrid,
+};
 
-  const door: GridPos = { col: 5, row: 3 };
-  const reception: GridPos = { col: 5, row: 4 };
-  const busStop: GridPos = { col: 5, row: 1 };
+/** Create an office room of the given size, optionally tagged with a project ID */
+export function createRoom(size: RoomSize, projectId?: string): OfficeMap {
+  const { grid, desks, door, reception, busStop } = builders[size]();
+  const rows = grid.length;
+  const cols = grid[0].length;
 
   return {
     grid,
-    rows: ROWS,
-    cols: COLS,
+    rows,
+    cols,
     desks,
     door,
     reception,
     busStop,
+    projectId,
     isWalkable(pos: GridPos): boolean {
-      if (pos.col < 0 || pos.row < 0 || pos.col >= COLS || pos.row >= ROWS) {
+      if (pos.col < 0 || pos.row < 0 || pos.col >= cols || pos.row >= rows) {
         return false;
       }
       return WALKABLE.has(grid[pos.row][pos.col]);
     },
   };
+}
+
+/** Create the default large office (backward-compatible) */
+export function createOfficeMap(): OfficeMap {
+  return createRoom('large');
 }

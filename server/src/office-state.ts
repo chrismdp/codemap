@@ -1,19 +1,37 @@
-import { OfficeStateData } from './types.js';
+import { OfficeStateData, ProjectDeskState } from './types.js';
 
-const MAX_DESKS = 10;
+const MAX_DESKS_PER_PROJECT = 10;
+
+/**
+ * Extract project identifier from a relative file path.
+ * Returns the first path segment (top-level folder), or 'root' for root-level files.
+ */
+export function extractProject(relativePath: string): string {
+  if (!relativePath || relativePath === '.') return 'root';
+  const firstSlash = relativePath.indexOf('/');
+  if (firstSlash === -1) return 'root'; // Root-level file like CLAUDE.md
+  return relativePath.substring(0, firstSlash);
+}
 
 export class OfficeState {
-  private deskAssignments = new Map<string, number>();
+  /** projectId → (agentId → deskNumber) */
+  private projectDesks = new Map<string, Map<string, number>>();
   private busStopQueue: string[] = [];
 
-  assignDesk(agentId: string): number | null {
-    const existing = this.deskAssignments.get(agentId);
+  assignDesk(agentId: string, projectId: string): number | null {
+    let desks = this.projectDesks.get(projectId);
+    if (!desks) {
+      desks = new Map();
+      this.projectDesks.set(projectId, desks);
+    }
+
+    const existing = desks.get(agentId);
     if (existing !== undefined) return existing;
 
-    const occupied = new Set(this.deskAssignments.values());
-    for (let desk = 1; desk <= MAX_DESKS; desk++) {
+    const occupied = new Set(desks.values());
+    for (let desk = 1; desk <= MAX_DESKS_PER_PROJECT; desk++) {
       if (!occupied.has(desk)) {
-        this.deskAssignments.set(agentId, desk);
+        desks.set(agentId, desk);
         return desk;
       }
     }
@@ -21,7 +39,10 @@ export class OfficeState {
   }
 
   releaseDesk(agentId: string): boolean {
-    return this.deskAssignments.delete(agentId);
+    for (const desks of this.projectDesks.values()) {
+      if (desks.delete(agentId)) return true;
+    }
+    return false;
   }
 
   addToBusStop(agentId: string): void {
@@ -44,15 +65,48 @@ export class OfficeState {
     this.busStopQueue = [...queue];
   }
 
+  /** Load per-project desk assignments from persisted data */
+  loadProjectDesks(projects: Record<string, { deskAssignments: Record<string, number> }>): void {
+    this.projectDesks.clear();
+    for (const [projectId, state] of Object.entries(projects)) {
+      const desks = new Map<string, number>();
+      for (const [agentId, desk] of Object.entries(state.deskAssignments)) {
+        desks.set(agentId, desk);
+      }
+      this.projectDesks.set(projectId, desks);
+    }
+  }
+
   getDeskForAgent(agentId: string): number | null {
-    return this.deskAssignments.get(agentId) ?? null;
+    for (const desks of this.projectDesks.values()) {
+      const desk = desks.get(agentId);
+      if (desk !== undefined) return desk;
+    }
+    return null;
+  }
+
+  /** Get the project ID for an agent based on desk assignment */
+  getProjectForAgent(agentId: string): string | null {
+    for (const [projectId, desks] of this.projectDesks) {
+      if (desks.has(agentId)) return projectId;
+    }
+    return null;
+  }
+
+  /** Get list of all project IDs with desks assigned */
+  getProjects(): string[] {
+    return Array.from(this.projectDesks.keys());
   }
 
   getState(): OfficeStateData {
-    const deskAssignments: Record<string, number> = {};
-    for (const [agentId, desk] of this.deskAssignments) {
-      deskAssignments[agentId] = desk;
+    const projects: Record<string, ProjectDeskState> = {};
+    for (const [projectId, desks] of this.projectDesks) {
+      const deskAssignments: Record<string, number> = {};
+      for (const [agentId, desk] of desks) {
+        deskAssignments[agentId] = desk;
+      }
+      projects[projectId] = { deskAssignments };
     }
-    return { deskAssignments, busStopQueue: [...this.busStopQueue] };
+    return { projects, busStopQueue: [...this.busStopQueue] };
   }
 }

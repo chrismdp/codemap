@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import { createServer } from 'http';
 import { WebSocketManager } from './websocket.js';
 import { FileActivityEvent, ThinkingEvent, AgentThinkingState, BusDepartureData } from './types.js';
-import { OfficeState } from './office-state.js';
+import { OfficeState, extractProject } from './office-state.js';
 
 const PORT = parseInt(process.env.PORT || '5174', 10);
 
@@ -80,10 +80,12 @@ const STATE_FILE = process.env.CODEMAP_STATE_FILE || path.join(PROJECT_ROOT, '.c
 
 function saveAgentState(): void {
   try {
+    const offState = officeState.getState();
     const state = {
       savedAt: Date.now(),
       agents: Array.from(agentStates.values()),
-      busStopQueue: officeState.getState().busStopQueue,
+      busStopQueue: offState.busStopQueue,
+      projects: offState.projects,
     };
     fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
   } catch (err) {
@@ -107,6 +109,11 @@ function loadAgentState(): void {
       // Restore bus stop queue
       if (Array.isArray(data.busStopQueue)) {
         officeState.loadBusStopQueue(data.busStopQueue);
+      }
+
+      // Restore per-project desk assignments
+      if (data.projects) {
+        officeState.loadProjectDesks(data.projects);
       }
 
       console.log(`[${new Date().toISOString()}] Restored ${agentStates.size} agents, ${officeState.getState().busStopQueue.length} at bus stop from state file`);
@@ -181,13 +188,6 @@ function registerAgent(
   // All checks passed - create the agent with source-specific name
   lastAgentCreationTime = now;
 
-  // Assign a desk — if all desks are full, reject the agent
-  const desk = officeState.assignDesk(agentId);
-  if (desk === null) {
-    console.log(`[${new Date().toISOString()}] REJECTED new agent - no desks available: ${agentId}`);
-    return null;
-  }
-
   const agentNumber = getNextAgentNumber(agentSource);
 
   // Name based on source: "Claude Code 1", "Cursor 1", etc.
@@ -204,7 +204,7 @@ function registerAgent(
     currentCommand: undefined
   };
   agentStates.set(agentId, state);
-  console.log(`[${new Date().toISOString()}] New agent registered: ${displayName} (${agentId.slice(0, 8)}) desk=${desk} [${eventSource}]`);
+  console.log(`[${new Date().toISOString()}] New agent registered: ${displayName} (${agentId.slice(0, 8)}) [${eventSource}]`);
   return state;
 }
 
@@ -279,6 +279,22 @@ app.post('/api/activity', requireApiKey, (req, res) => {
       // Use server time (Date.now()), not hook timestamp which can be stale
       state.lastActivity = now;
 
+      // Extract project from file path and assign/reassign desk
+      const relativePath = toRelativePath(event.filePath);
+      const projectId = extractProject(relativePath);
+      if (!state.projectId || (state.projectId === 'root' && projectId !== 'root')) {
+        // Reassign from default 'root' to actual project when file activity reveals it
+        if (state.projectId === 'root') {
+          officeState.releaseDesk(event.agentId);
+        }
+        state.projectId = projectId;
+        const desk = officeState.assignDesk(event.agentId, projectId);
+        if (desk !== null) {
+          console.log(`[${new Date().toISOString()}] Agent ${state.displayName} assigned to project "${projectId}" desk=${desk}`);
+          wsManager.broadcast('office-state', officeState.getState());
+        }
+      }
+
       // Update current command and thinking state based on activity type
       if (event.type.endsWith('-start')) {
         state.currentCommand = event.type.startsWith('read') ? 'Read' :
@@ -316,6 +332,16 @@ app.post('/api/thinking', requireApiKey, (req, res) => {
     // Agent registration was rejected - still return success to not block hooks
     res.status(200).json({ success: true, rejected: true });
     return;
+  }
+
+  // Assign to 'root' project if no project known yet (thinking events don't have file paths)
+  if (!state.projectId) {
+    state.projectId = 'root';
+    const desk = officeState.assignDesk(agentId, 'root');
+    if (desk !== null) {
+      console.log(`[${new Date().toISOString()}] Agent ${state.displayName} assigned to default project "root" desk=${desk}`);
+      wsManager.broadcast('office-state', officeState.getState());
+    }
   }
 
   // Handle agent-stop events (from Cursor stop hook)

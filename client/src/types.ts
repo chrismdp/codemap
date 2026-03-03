@@ -12,8 +12,14 @@ export interface ThinkingEvent {
   timestamp: number;
 }
 
-export interface OfficeStateData {
+/** Per-project desk assignments */
+export interface ProjectDeskState {
   deskAssignments: Record<string, number>;
+}
+
+/** Full office state: per-project desks + shared bus stop */
+export interface OfficeStateData {
+  projects: Record<string, ProjectDeskState>;
   busStopQueue: string[];
 }
 
@@ -25,6 +31,7 @@ export interface AgentThinkingState {
   isThinking: boolean;
   lastActivity: number;
   displayName: string;
+  projectId?: string;  // Project folder this agent is working in
   currentCommand?: string;  // Current tool/command being executed
   toolInput?: string;  // Abbreviated tool input (file path, command, pattern)
   waitingForInput?: boolean;  // True when agent is waiting for user input

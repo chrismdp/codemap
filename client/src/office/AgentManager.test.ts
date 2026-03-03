@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { AgentManager, SLEEP_TIMEOUT } from './AgentManager';
 import { resetColorIndex } from './AgentEntity';
 import { createOfficeMap, type OfficeMap } from './OfficeMap';
-import type { AgentThinkingState, OfficeStateData } from '../types';
+import type { AgentThinkingState } from '../types';
 
 function makeThinkingAgent(overrides: Partial<AgentThinkingState> = {}): AgentThinkingState {
   return {
@@ -17,7 +17,7 @@ function makeThinkingAgent(overrides: Partial<AgentThinkingState> = {}): AgentTh
 function makeOfficeState(
   assignments: Record<string, number> = {},
   busStopQueue: string[] = [],
-): OfficeStateData {
+) {
   return { deskAssignments: assignments, busStopQueue };
 }
 

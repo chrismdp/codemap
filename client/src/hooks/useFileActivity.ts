@@ -43,7 +43,7 @@ export function useFileActivity(): {
   const activityVersionRef = useRef(0);
   const thinkingVersionRef = useRef(0);
   // Office state (desk assignments, bus stop queue)
-  const officeStateRef = useRef<OfficeStateData>({ deskAssignments: {}, busStopQueue: [] });
+  const officeStateRef = useRef<OfficeStateData>({ projects: {}, busStopQueue: [] });
   const officeStateVersionRef = useRef(0);
   // Bus departure events (4am bus)
   const busDepartureRef = useRef<BusDepartureEvent | null>(null);

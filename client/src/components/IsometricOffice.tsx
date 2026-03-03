@@ -1,19 +1,32 @@
-import { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { useFileActivity } from '../hooks/useFileActivity';
-import { createOfficeMap } from '../office/OfficeMap';
+import { createRoom, selectRoomSize, type OfficeMap } from '../office/OfficeMap';
 import { renderScene, renderLighting } from '../office/OfficeRenderer';
 import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
 import { Receptionist, renderReceptionist } from '../office/Receptionist';
 import { renderBusStopFurniture } from '../office/BusStop';
+import { tileToScreen } from '../office/IsoMath';
 import { zoomAtPoint, clampZoom, ZOOM_STEP } from '../office/Camera';
 import { screenToWorld, hitTest, type HitResult } from '../office/HitTest';
 import { renderHUD, type HUDState, type DebugData } from '../office/HUD';
+import type { AgentEntity } from '../office/AgentEntity';
 
 const BG_COLOR = '#1a1a2e';
 /** Max pixels of mouse movement to still count as a click (not a drag) */
 const CLICK_THRESHOLD = 4;
+/** Tile columns of gap between rooms */
+const ROOM_GAP_COLS = 3;
+
+interface ProjectRoom {
+  officeMap: OfficeMap;
+  agentManager: AgentManager;
+  receptionist: Receptionist;
+  /** Pixel offset for rendering this room */
+  offsetX: number;
+  offsetY: number;
+}
 
 export default function IsometricOffice() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -36,27 +49,93 @@ export default function IsometricOffice() {
     busDepartureRef,
     busDepartureVersionRef,
   } = useFileActivity();
-  const officeMap = useMemo(() => createOfficeMap(), []);
-  const agentManagerRef = useRef(new AgentManager(officeMap));
-  const receptionistRef = useRef(new Receptionist(officeMap.reception));
+
+  // Per-project rooms
+  const roomsRef = useRef(new Map<string, ProjectRoom>());
   const lastThinkingVersionRef = useRef(0);
   const lastOfficeStateVersionRef = useRef(0);
   const lastBusDepartureVersionRef = useRef(0);
+
+  /** Get or create a ProjectRoom for the given project */
+  function getOrCreateRoom(projectId: string, deskCount: number): ProjectRoom {
+    const existing = roomsRef.current.get(projectId);
+    if (existing) return existing;
+
+    const size = selectRoomSize(deskCount);
+    const officeMap = createRoom(size, projectId);
+    const room: ProjectRoom = {
+      officeMap,
+      agentManager: new AgentManager(officeMap),
+      receptionist: new Receptionist(officeMap.reception),
+      offsetX: 0,
+      offsetY: 0,
+    };
+    roomsRef.current.set(projectId, room);
+    return room;
+  }
+
+  /** Recompute pixel offsets to lay rooms out side by side */
+  function layoutRooms(): void {
+    let tileColOffset = 0;
+    for (const room of roomsRef.current.values()) {
+      const { x, y } = tileToScreen(tileColOffset, 0);
+      room.offsetX = x;
+      room.offsetY = y;
+      tileColOffset += room.officeMap.cols + ROOM_GAP_COLS;
+    }
+  }
+
+  /** Find an agent by ID across all rooms */
+  function findAgent(agentId: string): AgentEntity | undefined {
+    for (const room of roomsRef.current.values()) {
+      const agent = room.agentManager.getAgent(agentId);
+      if (agent) return agent;
+    }
+    return undefined;
+  }
 
   const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = BG_COLOR;
     ctx.fillRect(0, 0, width, height);
 
+    const officeState = officeStateRef.current;
+    const thinkingAgents = thinkingAgentsRef.current;
+
     // Sync agents when server data changes
     if (
       lastThinkingVersionRef.current !== thinkingVersionRef.current ||
       lastOfficeStateVersionRef.current !== officeStateVersionRef.current
     ) {
-      agentManagerRef.current.syncAgents(
-        thinkingAgentsRef.current,
-        officeStateRef.current,
-      );
+      // Ensure rooms exist for all projects in the state
+      const activeProjects = new Set<string>();
+      for (const [projectId, projectState] of Object.entries(officeState.projects)) {
+        activeProjects.add(projectId);
+        const deskCount = Object.keys(projectState.deskAssignments).length;
+        getOrCreateRoom(projectId, deskCount);
+      }
+
+      // Remove rooms for projects that no longer exist
+      for (const projectId of roomsRef.current.keys()) {
+        if (!activeProjects.has(projectId)) {
+          roomsRef.current.delete(projectId);
+        }
+      }
+
+      // Recompute room offsets
+      layoutRooms();
+
+      // Sync each room's agents with its project's state
+      for (const [projectId, room] of roomsRef.current) {
+        const projectState = officeState.projects[projectId];
+        const deskAssignments = projectState?.deskAssignments ?? {};
+        const projectAgents = thinkingAgents.filter(a => a.projectId === projectId);
+        room.agentManager.syncAgents(projectAgents, {
+          deskAssignments,
+          busStopQueue: officeState.busStopQueue,
+        });
+      }
+
       lastThinkingVersionRef.current = thinkingVersionRef.current;
       lastOfficeStateVersionRef.current = officeStateVersionRef.current;
     }
@@ -65,7 +144,9 @@ export default function IsometricOffice() {
     if (lastBusDepartureVersionRef.current !== busDepartureVersionRef.current) {
       const departure = busDepartureRef.current;
       if (departure) {
-        agentManagerRef.current.handleBusDeparture(departure.agentIds);
+        for (const room of roomsRef.current.values()) {
+          room.agentManager.handleBusDeparture(departure.agentIds);
+        }
       }
       lastBusDepartureVersionRef.current = busDepartureVersionRef.current;
     }
@@ -78,15 +159,27 @@ export default function IsometricOffice() {
     ctx.scale(zoom, zoom);
     ctx.translate(cam.x, cam.y);
 
-    renderScene(ctx, officeMap, 0, 0);
-    renderBusStopFurniture(ctx, officeMap.busStop, 0, 0);
-    const agents = agentManagerRef.current.getAgents();
-    renderReceptionist(ctx, receptionistRef.current.getState(), 0, 0, frameRef.current);
-    renderAgents(ctx, agents, 0, 0);
-    renderBubbles(ctx, agents, 0, 0, elapsedTimeRef.current);
+    // Render each room at its spatial offset
+    const allAgents: AgentEntity[] = [];
+    for (const room of roomsRef.current.values()) {
+      const { offsetX: ox, offsetY: oy } = room;
+      renderScene(ctx, room.officeMap, ox, oy);
+      renderBusStopFurniture(ctx, room.officeMap.busStop, ox, oy);
+      const agents = room.agentManager.getAgents();
+      allAgents.push(...agents);
+      renderReceptionist(ctx, room.receptionist.getState(), ox, oy, frameRef.current);
+      renderAgents(ctx, agents, ox, oy);
+      renderBubbles(ctx, agents, ox, oy, elapsedTimeRef.current);
+    }
 
-    // Day/night lighting overlay — drawn last to tint the entire scene
-    renderLighting(ctx, officeMap, 0, 0, { agentCount: agents.length });
+    // Day/night lighting overlay — covers all rooms
+    // Use the first room's map for bounds (or skip if no rooms)
+    const firstRoom = roomsRef.current.values().next().value;
+    if (firstRoom) {
+      renderLighting(ctx, firstRoom.officeMap, firstRoom.offsetX, firstRoom.offsetY, {
+        agentCount: allAgents.length,
+      });
+    }
 
     ctx.restore();
 
@@ -94,18 +187,18 @@ export default function IsometricOffice() {
     const selected = selectedRef.current;
     const hudState: HUDState = {
       connectionStatus: connectionStatusRef.current as HUDState['connectionStatus'],
-      agentCount: agents.length,
+      agentCount: allAgents.length,
       selected,
       debugData: debugDataRef.current,
       selectedAgent: selected.type === 'agent'
-        ? agentManagerRef.current.getAgent(selected.agent.agentId) ?? selected.agent
+        ? findAgent(selected.agent.agentId) ?? selected.agent
         : undefined,
-      receptionistState: selected.type === 'receptionist'
-        ? receptionistRef.current.getState()
+      receptionistState: selected.type === 'receptionist' && firstRoom
+        ? firstRoom.receptionist.getState()
         : undefined,
     };
     renderHUD(ctx, width, height, hudState);
-  }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, busDepartureRef, busDepartureVersionRef, officeMap]);
+  }, [connectionStatusRef, thinkingAgentsRef, officeStateRef, thinkingVersionRef, officeStateVersionRef, busDepartureRef, busDepartureVersionRef]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -131,8 +224,10 @@ export default function IsometricOffice() {
       const deltaTime = lastTime > 0 ? (timestamp - lastTime) / 1000 : 0;
       lastTime = timestamp;
 
-      agentManagerRef.current.updateAgents(deltaTime);
-      receptionistRef.current.update(agentManagerRef.current.getAgents(), deltaTime);
+      for (const room of roomsRef.current.values()) {
+        room.agentManager.updateAgents(deltaTime);
+        room.receptionist.update(room.agentManager.getAgents(), deltaTime);
+      }
       elapsedTimeRef.current += deltaTime;
       frameRef.current++;
       draw(ctx, canvas.width, canvas.height);
@@ -194,14 +289,22 @@ export default function IsometricOffice() {
       cameraRef.current, zoomRef.current,
     );
 
-    const agents = agentManagerRef.current.getAgents();
-    const receptionist = receptionistRef.current.getState();
-    const result = hitTest(world.x, world.y, agents, receptionist, 0, 0);
+    // Hit test across all rooms (test each room with its offset)
+    let bestResult: HitResult = { type: 'none' };
+    for (const room of roomsRef.current.values()) {
+      const agents = room.agentManager.getAgents();
+      const receptionist = room.receptionist.getState();
+      const result = hitTest(world.x, world.y, agents, receptionist, room.offsetX, room.offsetY);
+      if (result.type !== 'none') {
+        bestResult = result;
+        break;
+      }
+    }
 
-    selectedRef.current = result;
+    selectedRef.current = bestResult;
 
     // Fetch debug data when receptionist is clicked
-    if (result.type === 'receptionist') {
+    if (bestResult.type === 'receptionist') {
       fetch('/api/debug')
         .then((res) => res.json())
         .then((data) => {
