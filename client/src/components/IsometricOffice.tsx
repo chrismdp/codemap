@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useFileActivity } from '../hooks/useFileActivity';
-import { createRoom, selectRoomSize, type OfficeMap } from '../office/OfficeMap';
-import { renderScene, renderLighting } from '../office/OfficeRenderer';
+import { createRoom, selectRoomSize, RoomScaler, type OfficeMap } from '../office/OfficeMap';
+import { renderScene, renderLighting, renderWallSign } from '../office/OfficeRenderer';
 import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
@@ -23,6 +23,7 @@ interface ProjectRoom {
   officeMap: OfficeMap;
   agentManager: AgentManager;
   receptionist: Receptionist;
+  scaler: RoomScaler;
   /** Pixel offset for rendering this room */
   offsetX: number;
   offsetY: number;
@@ -56,10 +57,19 @@ export default function IsometricOffice() {
   const lastOfficeStateVersionRef = useRef(0);
   const lastBusDepartureVersionRef = useRef(0);
 
-  /** Get or create a ProjectRoom for the given project */
+  /** Get or create a ProjectRoom for the given project, resizing if needed */
   function getOrCreateRoom(projectId: string, deskCount: number): ProjectRoom {
     const existing = roomsRef.current.get(projectId);
-    if (existing) return existing;
+    if (existing) {
+      const { shouldChange, newSize } = existing.scaler.shouldResize(deskCount);
+      if (shouldChange) {
+        const officeMap = createRoom(newSize, projectId);
+        existing.officeMap = officeMap;
+        existing.agentManager = new AgentManager(officeMap);
+        existing.receptionist = new Receptionist(officeMap.reception);
+      }
+      return existing;
+    }
 
     const size = selectRoomSize(deskCount);
     const officeMap = createRoom(size, projectId);
@@ -67,6 +77,7 @@ export default function IsometricOffice() {
       officeMap,
       agentManager: new AgentManager(officeMap),
       receptionist: new Receptionist(officeMap.reception),
+      scaler: new RoomScaler(size),
       offsetX: 0,
       offsetY: 0,
     };
@@ -165,6 +176,7 @@ export default function IsometricOffice() {
       const { offsetX: ox, offsetY: oy } = room;
       renderScene(ctx, room.officeMap, ox, oy);
       renderBusStopFurniture(ctx, room.officeMap.busStop, ox, oy);
+      renderWallSign(ctx, room.officeMap, ox, oy);
       const agents = room.agentManager.getAgents();
       allAgents.push(...agents);
       renderReceptionist(ctx, room.receptionist.getState(), ox, oy, frameRef.current);

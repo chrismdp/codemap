@@ -242,3 +242,48 @@ export function createRoom(size: RoomSize, projectId?: string): OfficeMap {
 export function createOfficeMap(): OfficeMap {
   return createRoom('large');
 }
+
+// ---------------------------------------------------------------------------
+// Room scaler — handles upgrade/downgrade with grace period
+// ---------------------------------------------------------------------------
+
+const SIZE_RANK: Record<RoomSize, number> = { small: 0, medium: 1, large: 2 };
+
+export class RoomScaler {
+  private currentSize: RoomSize;
+  private lastHighDemandTime: number;
+  private gracePeriodMs: number;
+
+  constructor(initialSize: RoomSize, gracePeriodMs = 30_000) {
+    this.currentSize = initialSize;
+    this.lastHighDemandTime = 0;
+    this.gracePeriodMs = gracePeriodMs;
+  }
+
+  shouldResize(deskCount: number, now?: number): { shouldChange: boolean; newSize: RoomSize } {
+    const currentTime = now ?? Date.now();
+    const desiredSize = selectRoomSize(deskCount);
+
+    if (SIZE_RANK[desiredSize] >= SIZE_RANK[this.currentSize]) {
+      // Demand is at or above current size — update high-demand timestamp
+      this.lastHighDemandTime = currentTime;
+      if (desiredSize !== this.currentSize) {
+        this.currentSize = desiredSize;
+        return { shouldChange: true, newSize: desiredSize };
+      }
+      return { shouldChange: false, newSize: this.currentSize };
+    }
+
+    // Desired is smaller — only downgrade after grace period
+    if (currentTime - this.lastHighDemandTime >= this.gracePeriodMs) {
+      this.currentSize = desiredSize;
+      return { shouldChange: true, newSize: desiredSize };
+    }
+
+    return { shouldChange: false, newSize: this.currentSize };
+  }
+
+  getCurrentSize(): RoomSize {
+    return this.currentSize;
+  }
+}

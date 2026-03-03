@@ -5,6 +5,7 @@ import {
   createRoom,
   selectRoomSize,
   MAX_DESKS,
+  RoomScaler,
   type OfficeMap,
   type GridPos,
 } from './OfficeMap';
@@ -208,5 +209,78 @@ describe('createRoom', () => {
     const medium = createRoom('medium');
     const large = createRoom('large');
     expect(medium.cols * medium.rows).toBeLessThan(large.cols * large.rows);
+  });
+});
+
+describe('RoomScaler', () => {
+  const GRACE = 30_000;
+  const BASE_TIME = 1_000_000;
+
+  it('returns initial size when desk count matches', () => {
+    const scaler = new RoomScaler('small', GRACE);
+    const result = scaler.shouldResize(1, BASE_TIME);
+    expect(result).toEqual({ shouldChange: false, newSize: 'small' });
+  });
+
+  it('upgrades immediately when desk count warrants larger room', () => {
+    const scaler = new RoomScaler('small', GRACE);
+    const result = scaler.shouldResize(4, BASE_TIME);
+    expect(result).toEqual({ shouldChange: true, newSize: 'medium' });
+  });
+
+  it('upgrades from small to large in one step', () => {
+    const scaler = new RoomScaler('small', GRACE);
+    const result = scaler.shouldResize(8, BASE_TIME);
+    expect(result).toEqual({ shouldChange: true, newSize: 'large' });
+  });
+
+  it('does not downgrade within grace period', () => {
+    const scaler = new RoomScaler('large', GRACE);
+    // High demand first to set the timer
+    scaler.shouldResize(8, BASE_TIME);
+    // Now demand drops but within grace period
+    const result = scaler.shouldResize(1, BASE_TIME + GRACE - 1);
+    expect(result).toEqual({ shouldChange: false, newSize: 'large' });
+  });
+
+  it('downgrades after grace period expires', () => {
+    const scaler = new RoomScaler('large', GRACE);
+    scaler.shouldResize(8, BASE_TIME);
+    const result = scaler.shouldResize(1, BASE_TIME + GRACE);
+    expect(result).toEqual({ shouldChange: true, newSize: 'small' });
+  });
+
+  it('resets grace timer when high demand returns', () => {
+    const scaler = new RoomScaler('large', GRACE);
+    scaler.shouldResize(8, BASE_TIME);
+    // Demand drops
+    scaler.shouldResize(1, BASE_TIME + GRACE - 1);
+    // Demand returns — resets timer
+    scaler.shouldResize(8, BASE_TIME + GRACE - 1);
+    // Now demand drops again — grace period should restart from last high demand
+    const result = scaler.shouldResize(1, BASE_TIME + GRACE + GRACE - 2);
+    expect(result).toEqual({ shouldChange: false, newSize: 'large' });
+  });
+
+  it('getCurrentSize returns current effective size', () => {
+    const scaler = new RoomScaler('medium', GRACE);
+    expect(scaler.getCurrentSize()).toBe('medium');
+    scaler.shouldResize(8, BASE_TIME);
+    expect(scaler.getCurrentSize()).toBe('large');
+  });
+
+  it('consecutive same-size checks do not trigger change', () => {
+    const scaler = new RoomScaler('medium', GRACE);
+    const r1 = scaler.shouldResize(4, BASE_TIME);
+    const r2 = scaler.shouldResize(4, BASE_TIME + 1000);
+    expect(r1.shouldChange).toBe(false);
+    expect(r2.shouldChange).toBe(false);
+  });
+
+  it('downgrades in steps (large → medium) if desk count warrants medium', () => {
+    const scaler = new RoomScaler('large', GRACE);
+    scaler.shouldResize(8, BASE_TIME);
+    const result = scaler.shouldResize(4, BASE_TIME + GRACE);
+    expect(result).toEqual({ shouldChange: true, newSize: 'medium' });
   });
 });

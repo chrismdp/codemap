@@ -197,6 +197,42 @@ export function renderLighting(
   ctx.restore();
 }
 
+/** Max characters displayed on wall sign before truncation */
+const SIGN_MAX_CHARS = 14;
+
+/** Render a wall sign showing the project name above the door */
+export function renderWallSign(
+  ctx: CanvasRenderingContext2D,
+  map: OfficeMap,
+  offsetX: number,
+  offsetY: number,
+): void {
+  if (!map.projectId) return;
+
+  ctx.save();
+
+  // Position the sign on the wall tile to the right of the door
+  const signCol = map.door.col + 1;
+  const signRow = map.door.row;
+  const { x, y } = tileToScreen(signCol, signRow);
+  const sx = offsetX + x;
+  const sy = offsetY + y - WALL_HEIGHT;
+
+  // Truncate long names
+  let label = map.projectId;
+  if (label.length > SIGN_MAX_CHARS) {
+    label = label.slice(0, SIGN_MAX_CHARS - 1) + '\u2026';
+  }
+
+  ctx.font = '7px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e8e0d0';
+  ctx.fillText(label, sx, sy);
+
+  ctx.restore();
+}
+
 /** Render the full office scene to the canvas context */
 export function renderScene(
   ctx: CanvasRenderingContext2D,

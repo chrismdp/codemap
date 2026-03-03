@@ -6,8 +6,9 @@ import {
   getRenderOrder,
   getLightingParams,
   renderLighting,
+  renderWallSign,
 } from './OfficeRenderer';
-import { TileType, createOfficeMap, type OfficeMap } from './OfficeMap';
+import { TileType, createOfficeMap, createRoom, type OfficeMap } from './OfficeMap';
 
 describe('OfficeRenderer', () => {
   let map: OfficeMap;
@@ -267,6 +268,80 @@ describe('OfficeRenderer', () => {
     it('saves and restores canvas state', () => {
       const { ctx } = createLightingMockCtx();
       renderLighting(ctx, map, 0, 0, { agentCount: 0, hour: 23 });
+      expect(ctx.save).toHaveBeenCalled();
+      expect(ctx.restore).toHaveBeenCalled();
+    });
+  });
+
+  describe('renderWallSign', () => {
+    function createSignMockCtx() {
+      const fillTextCalls: Array<{ text: string; x: number; y: number }> = [];
+      return {
+        fillTextCalls,
+        ctx: {
+          beginPath: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillRect: vi.fn(),
+          fillText: vi.fn((text: string, x: number, y: number) => {
+            fillTextCalls.push({ text, x, y });
+          }),
+          measureText: vi.fn(() => ({ width: 40 })),
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          font: '',
+          textAlign: '' as CanvasTextAlign,
+          textBaseline: '' as CanvasTextBaseline,
+          save: vi.fn(),
+          restore: vi.fn(),
+          globalAlpha: 1,
+        } as unknown as CanvasRenderingContext2D,
+      };
+    }
+
+    it('draws text with the project name', () => {
+      const room = createRoom('small', 'my-project');
+      const { ctx, fillTextCalls } = createSignMockCtx();
+      renderWallSign(ctx, room, 0, 0);
+      expect(fillTextCalls.length).toBe(1);
+      expect(fillTextCalls[0].text).toBe('my-project');
+    });
+
+    it('does nothing when projectId is undefined', () => {
+      const room = createRoom('small');
+      const { ctx, fillTextCalls } = createSignMockCtx();
+      renderWallSign(ctx, room, 0, 0);
+      expect(fillTextCalls.length).toBe(0);
+    });
+
+    it('truncates long project names', () => {
+      const room = createRoom('small', 'this-is-a-very-long-project-name-here');
+      const { ctx, fillTextCalls } = createSignMockCtx();
+      renderWallSign(ctx, room, 0, 0);
+      expect(fillTextCalls.length).toBe(1);
+      expect(fillTextCalls[0].text.length).toBeLessThanOrEqual(16);
+    });
+
+    it('applies offset to sign position', () => {
+      const room = createRoom('small', 'test');
+      const { ctx: ctx1, fillTextCalls: calls1 } = createSignMockCtx();
+      const { ctx: ctx2, fillTextCalls: calls2 } = createSignMockCtx();
+      renderWallSign(ctx1, room, 0, 0);
+      renderWallSign(ctx2, room, 100, 50);
+      expect(calls1.length).toBe(1);
+      expect(calls2.length).toBe(1);
+      expect(calls2[0].x - calls1[0].x).toBeCloseTo(100);
+      expect(calls2[0].y - calls1[0].y).toBeCloseTo(50);
+    });
+
+    it('saves and restores canvas state', () => {
+      const room = createRoom('small', 'test');
+      const { ctx } = createSignMockCtx();
+      renderWallSign(ctx, room, 0, 0);
       expect(ctx.save).toHaveBeenCalled();
       expect(ctx.restore).toHaveBeenCalled();
     });
