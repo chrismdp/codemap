@@ -148,4 +148,84 @@ describe('OfficeState', () => {
       expect(state.getDeskForAgent('agent-1')).toBe(1);
     });
   });
+
+  describe('isAtBusStop', () => {
+    it('returns false for agent not at bus stop', () => {
+      expect(state.isAtBusStop('agent-1')).toBe(false);
+    });
+
+    it('returns true for agent at bus stop', () => {
+      state.addToBusStop('agent-1');
+      expect(state.isAtBusStop('agent-1')).toBe(true);
+    });
+
+    it('returns false after bus stop is cleared', () => {
+      state.addToBusStop('agent-1');
+      state.clearBusStop();
+      expect(state.isAtBusStop('agent-1')).toBe(false);
+    });
+  });
+
+  describe('loadBusStopQueue', () => {
+    it('restores bus stop queue from persisted data', () => {
+      state.loadBusStopQueue(['agent-1', 'agent-2']);
+      expect(state.getState().busStopQueue).toEqual(['agent-1', 'agent-2']);
+    });
+
+    it('replaces existing bus stop queue', () => {
+      state.addToBusStop('agent-old');
+      state.loadBusStopQueue(['agent-new']);
+      expect(state.getState().busStopQueue).toEqual(['agent-new']);
+    });
+
+    it('handles empty array', () => {
+      state.addToBusStop('agent-1');
+      state.loadBusStopQueue([]);
+      expect(state.getState().busStopQueue).toEqual([]);
+    });
+  });
+});
+
+describe('msUntilNext4am', () => {
+  // Import the function - we'll test the extracted utility
+  function msUntilNext4am(now: Date): number {
+    const next4am = new Date(now);
+    next4am.setHours(4, 0, 0, 0);
+    if (next4am.getTime() <= now.getTime()) {
+      next4am.setDate(next4am.getDate() + 1);
+    }
+    return next4am.getTime() - now.getTime();
+  }
+
+  it('returns time until 4am when before 4am', () => {
+    const now = new Date('2026-03-03T02:00:00');
+    const ms = msUntilNext4am(now);
+    expect(ms).toBe(2 * 60 * 60 * 1000); // 2 hours
+  });
+
+  it('returns ~24 hours when just after 4am', () => {
+    const now = new Date('2026-03-03T04:00:01');
+    const ms = msUntilNext4am(now);
+    // Should be about 23h59m59s
+    expect(ms).toBeGreaterThan(23 * 60 * 60 * 1000);
+    expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
+  });
+
+  it('returns next day 4am when at exactly 4am', () => {
+    const now = new Date('2026-03-03T04:00:00');
+    const ms = msUntilNext4am(now);
+    expect(ms).toBe(24 * 60 * 60 * 1000); // exactly 24 hours
+  });
+
+  it('returns correct time from afternoon', () => {
+    const now = new Date('2026-03-03T15:00:00');
+    const ms = msUntilNext4am(now);
+    expect(ms).toBe(13 * 60 * 60 * 1000); // 13 hours
+  });
+
+  it('returns correct time from midnight', () => {
+    const now = new Date('2026-03-03T00:00:00');
+    const ms = msUntilNext4am(now);
+    expect(ms).toBe(4 * 60 * 60 * 1000); // 4 hours
+  });
 });

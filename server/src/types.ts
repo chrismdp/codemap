@@ -45,6 +45,10 @@ export interface OfficeStateData {
   busStopQueue: string[];
 }
 
+export interface BusDepartureData {
+  agentIds: string[];
+}
+
 export interface AgentThinkingState {
   agentId: string;
   source: AgentSource;  // Which tool this agent is from

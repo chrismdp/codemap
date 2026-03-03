@@ -5,7 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer } from 'http';
 import { WebSocketManager } from './websocket.js';
-import { FileActivityEvent, ThinkingEvent, AgentThinkingState } from './types.js';
+import { FileActivityEvent, ThinkingEvent, AgentThinkingState, BusDepartureData } from './types.js';
 import { OfficeState } from './office-state.js';
 
 const PORT = parseInt(process.env.PORT || '5174', 10);
@@ -83,6 +83,7 @@ function saveAgentState(): void {
     const state = {
       savedAt: Date.now(),
       agents: Array.from(agentStates.values()),
+      busStopQueue: officeState.getState().busStopQueue,
     };
     fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
   } catch (err) {
@@ -103,7 +104,12 @@ function loadAgentState(): void {
         }
       }
 
-      console.log(`[${new Date().toISOString()}] Restored ${agentStates.size} agents from state file`);
+      // Restore bus stop queue
+      if (Array.isArray(data.busStopQueue)) {
+        officeState.loadBusStopQueue(data.busStopQueue);
+      }
+
+      console.log(`[${new Date().toISOString()}] Restored ${agentStates.size} agents, ${officeState.getState().busStopQueue.length} at bus stop from state file`);
     }
   } catch (err) {
     console.error('Failed to load agent state:', err);
@@ -208,9 +214,10 @@ setInterval(() => {
   let removedAny = false;
   for (const [agentId, state] of agentStates) {
     if (now - state.lastActivity > AGENT_TIMEOUT_MS) {
-      console.log(`[${new Date().toISOString()}] Removing stale agent: ${state.displayName} (${agentId})`);
-      agentStates.delete(agentId);
+      console.log(`[${new Date().toISOString()}] Removing stale agent: ${state.displayName} (${agentId}) → bus stop`);
       officeState.releaseDesk(agentId);
+      officeState.addToBusStop(agentId);
+      agentStates.delete(agentId);
       removedAny = true;
     }
   }
@@ -317,9 +324,13 @@ app.post('/api/thinking', requireApiKey, (req, res) => {
       state.status = status;
       state.statusTimestamp = now;
       state.isThinking = false;
-      console.log(`[${new Date().toISOString()}] AGENT-STOP: ${state.displayName} status=${status}`);
+      // Release desk and move agent to bus stop for departure animation
+      officeState.releaseDesk(agentId);
+      officeState.addToBusStop(agentId);
+      console.log(`[${new Date().toISOString()}] AGENT-STOP: ${state.displayName} status=${status} → bus stop`);
     }
     wsManager.broadcast('thinking', getAgentStatesArray());
+    wsManager.broadcast('office-state', officeState.getState());
     res.status(200).json({ success: true });
     return;
   }
@@ -456,6 +467,36 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
+// 4am bus departure — clears bus stop queue and broadcasts departure event
+export function msUntilNext4am(now: Date): number {
+  const next4am = new Date(now);
+  next4am.setHours(4, 0, 0, 0);
+  if (next4am.getTime() <= now.getTime()) {
+    next4am.setDate(next4am.getDate() + 1);
+  }
+  return next4am.getTime() - now.getTime();
+}
+
+function schedule4amBus(): void {
+  const ms = msUntilNext4am(new Date());
+  const hours = Math.floor(ms / 3600000);
+  const mins = Math.floor((ms % 3600000) / 60000);
+  console.log(`[${new Date().toISOString()}] 4am bus scheduled in ${hours}h ${mins}m`);
+  setTimeout(() => {
+    const cleared = officeState.clearBusStop();
+    if (cleared.length > 0) {
+      console.log(`[${new Date().toISOString()}] 4AM BUS DEPARTURE: ${cleared.length} agents departed`);
+      wsManager.broadcast('bus-departure', { agentIds: cleared });
+      wsManager.broadcast('office-state', officeState.getState());
+      saveAgentState();
+    } else {
+      console.log(`[${new Date().toISOString()}] 4AM BUS: no agents waiting`);
+    }
+    // Re-schedule for next day
+    schedule4amBus();
+  }, ms);
+}
+
 // Load persisted state before starting server
 loadAgentState();
 
@@ -467,5 +508,8 @@ server.listen(PORT, () => {
   WebSocket: ws://localhost:${PORT}/ws
   Project:   ${PROJECT_ROOT}
   Agents:    ${agentStates.size} restored
+  Bus stop:  ${officeState.getState().busStopQueue.length} waiting
   `);
+  // Start the 4am bus scheduler
+  schedule4amBus();
 });

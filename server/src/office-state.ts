@@ -36,6 +36,14 @@ export class OfficeState {
     return cleared;
   }
 
+  isAtBusStop(agentId: string): boolean {
+    return this.busStopQueue.includes(agentId);
+  }
+
+  loadBusStopQueue(queue: string[]): void {
+    this.busStopQueue = [...queue];
+  }
+
   getDeskForAgent(agentId: string): number | null {
     return this.deskAssignments.get(agentId) ?? null;
   }

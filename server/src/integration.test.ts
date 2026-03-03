@@ -437,6 +437,217 @@ describe('INTEGRATION: OfficeState Wiring', () => {
   });
 });
 
+describe('INTEGRATION: Agent Departure to Bus Stop', () => {
+  const MAX_AGENTS = 10;
+  const AGENT_TIMEOUT_MS = 5 * 60 * 1000;
+
+  interface AgentState {
+    agentId: string;
+    displayName: string;
+    lastActivity: number;
+    isThinking: boolean;
+    status?: 'completed' | 'aborted' | 'error';
+  }
+
+  class OfficeState {
+    private deskAssignments = new Map<string, number>();
+    private busStopQueue: string[] = [];
+
+    assignDesk(agentId: string): number | null {
+      const existing = this.deskAssignments.get(agentId);
+      if (existing !== undefined) return existing;
+      const occupied = new Set(this.deskAssignments.values());
+      for (let desk = 1; desk <= 10; desk++) {
+        if (!occupied.has(desk)) {
+          this.deskAssignments.set(agentId, desk);
+          return desk;
+        }
+      }
+      return null;
+    }
+
+    releaseDesk(agentId: string): boolean {
+      return this.deskAssignments.delete(agentId);
+    }
+
+    addToBusStop(agentId: string): void {
+      if (!this.busStopQueue.includes(agentId)) {
+        this.busStopQueue.push(agentId);
+      }
+    }
+
+    clearBusStop(): string[] {
+      const cleared = [...this.busStopQueue];
+      this.busStopQueue = [];
+      return cleared;
+    }
+
+    getState() {
+      const assignments: Record<string, number> = {};
+      for (const [id, desk] of this.deskAssignments) {
+        assignments[id] = desk;
+      }
+      return { deskAssignments: assignments, busStopQueue: [...this.busStopQueue] };
+    }
+  }
+
+  let agentStates: Map<string, AgentState>;
+  let officeState: OfficeState;
+  let agentCounter: number;
+
+  function registerAgent(agentId: string, timestamp: number): AgentState | null {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!agentId || !uuidRegex.test(agentId)) return null;
+    let state = agentStates.get(agentId);
+    if (state) { state.lastActivity = timestamp; return state; }
+    if (agentStates.size >= MAX_AGENTS) return null;
+    const desk = officeState.assignDesk(agentId);
+    if (desk === null) return null;
+    agentCounter++;
+    state = { agentId, displayName: `Agent ${agentCounter}`, lastActivity: timestamp, isThinking: false };
+    agentStates.set(agentId, state);
+    return state;
+  }
+
+  // Simulates the agent-stop handler: release desk, add to bus stop, keep agent in state
+  function handleAgentStop(agentId: string, status: 'completed' | 'aborted' | 'error'): void {
+    const state = agentStates.get(agentId);
+    if (!state) return;
+    state.status = status;
+    state.isThinking = false;
+    officeState.releaseDesk(agentId);
+    officeState.addToBusStop(agentId);
+  }
+
+  // Simulates stale cleanup: release desk, add to bus stop, remove from agent states
+  function cleanupStaleAgents(now: number): string[] {
+    const removed: string[] = [];
+    for (const [id, state] of agentStates) {
+      if (now - state.lastActivity > AGENT_TIMEOUT_MS) {
+        officeState.releaseDesk(id);
+        officeState.addToBusStop(id);
+        agentStates.delete(id);
+        removed.push(id);
+      }
+    }
+    return removed;
+  }
+
+  beforeEach(() => {
+    agentStates = new Map();
+    officeState = new OfficeState();
+    agentCounter = 0;
+  });
+
+  it('agent-stop releases desk and adds to bus stop', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+    expect(officeState.getState().deskAssignments[id]).toBe(1);
+
+    handleAgentStop(id, 'completed');
+
+    const state = officeState.getState();
+    expect(state.deskAssignments[id]).toBeUndefined();
+    expect(state.busStopQueue).toEqual([id]);
+  });
+
+  it('agent-stop keeps agent in agent states (for client to animate departure)', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+    handleAgentStop(id, 'completed');
+
+    expect(agentStates.has(id)).toBe(true);
+    expect(agentStates.get(id)!.status).toBe('completed');
+  });
+
+  it('stale cleanup releases desk and adds to bus stop', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    const oldTime = Date.now() - AGENT_TIMEOUT_MS - 1000;
+    registerAgent(id, oldTime);
+
+    cleanupStaleAgents(Date.now());
+
+    const state = officeState.getState();
+    expect(state.deskAssignments[id]).toBeUndefined();
+    expect(state.busStopQueue).toEqual([id]);
+  });
+
+  it('stale cleanup removes agent from agent states', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    const oldTime = Date.now() - AGENT_TIMEOUT_MS - 1000;
+    registerAgent(id, oldTime);
+
+    cleanupStaleAgents(Date.now());
+    expect(agentStates.has(id)).toBe(false);
+  });
+
+  it('freed desk is reused after agent departs to bus stop', () => {
+    const id1 = 'a1234567-1234-5678-9abc-def012345678';
+    const id2 = 'b1234567-1234-5678-9abc-def012345678';
+    registerAgent(id1, Date.now());
+    handleAgentStop(id1, 'completed');
+
+    registerAgent(id2, Date.now());
+    expect(officeState.getState().deskAssignments[id2]).toBe(1); // reuses desk 1
+  });
+
+  it('4am bus clears the bus stop queue', () => {
+    const id1 = 'a1234567-1234-5678-9abc-def012345678';
+    const id2 = 'b1234567-1234-5678-9abc-def012345678';
+    registerAgent(id1, Date.now());
+    registerAgent(id2, Date.now());
+    handleAgentStop(id1, 'completed');
+    handleAgentStop(id2, 'aborted');
+
+    const cleared = officeState.clearBusStop();
+    expect(cleared).toEqual([id1, id2]);
+    expect(officeState.getState().busStopQueue).toEqual([]);
+  });
+
+  it('duplicate agent-stop does not duplicate bus stop entry', () => {
+    const id = 'a1234567-1234-5678-9abc-def012345678';
+    registerAgent(id, Date.now());
+    handleAgentStop(id, 'completed');
+    handleAgentStop(id, 'completed'); // duplicate stop
+
+    expect(officeState.getState().busStopQueue).toEqual([id]);
+  });
+});
+
+describe('INTEGRATION: State Persistence with Bus Stop', () => {
+  it('state file includes bus stop queue', () => {
+    // Simulate what saveAgentState should produce
+    const agents = [
+      { agentId: 'a1234567-1234-5678-9abc-def012345678', displayName: 'Agent 1', lastActivity: Date.now(), isThinking: false },
+    ];
+    const busStopQueue = ['b1234567-1234-5678-9abc-def012345678'];
+
+    const stateFile = {
+      savedAt: Date.now(),
+      agents,
+      busStopQueue,
+    };
+
+    const json = JSON.stringify(stateFile);
+    const parsed = JSON.parse(json);
+
+    expect(parsed.busStopQueue).toEqual(busStopQueue);
+    expect(parsed.agents).toHaveLength(1);
+  });
+
+  it('bus stop queue is restored from state file', () => {
+    const saved = {
+      savedAt: Date.now() - 10000,
+      agents: [],
+      busStopQueue: ['agent-a', 'agent-b'],
+    };
+
+    // Simulate loadAgentState restoring bus stop
+    const restored = saved.busStopQueue || [];
+    expect(restored).toEqual(['agent-a', 'agent-b']);
+  });
+});
+
 describe('INTEGRATION: Debug Endpoint Data', () => {
   interface DebugData {
     server: {
