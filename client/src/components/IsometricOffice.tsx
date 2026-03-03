@@ -6,11 +6,9 @@ import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
 import { Receptionist, renderReceptionist } from '../office/Receptionist';
+import { zoomAtPoint, clampZoom, ZOOM_STEP } from '../office/Camera';
 
 const BG_COLOR = '#1a1a2e';
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 3;
-const ZOOM_STEP = 0.1;
 
 export default function IsometricOffice() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -153,11 +151,20 @@ export default function IsometricOffice() {
     dragRef.current = null;
   }, []);
 
-  // Zoom handler
+  // Zoom handler — zooms centred on mouse cursor
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    const oldZoom = zoomRef.current;
     const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
-    zoomRef.current = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current + delta));
+    const newZoom = clampZoom(oldZoom + delta);
+    if (newZoom === oldZoom) return;
+    cameraRef.current = zoomAtPoint(mouseX, mouseY, canvas.width, canvas.height, oldZoom, newZoom, cameraRef.current);
+    zoomRef.current = newZoom;
   }, []);
 
   return (
