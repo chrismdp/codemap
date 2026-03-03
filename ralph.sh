@@ -6,6 +6,15 @@
 
 set -e
 
+# Track claude PID so we can kill it on Ctrl-C
+CLAUDE_PID=""
+cleanup() {
+    echo -e "\n${RED}✗${NC} Interrupted"
+    [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null
+    exit 130
+}
+trap cleanup INT TERM
+
 # ANSI colours
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -15,7 +24,7 @@ CYAN='\033[0;36m'
 DIM='\033[2m'
 NC='\033[0m' # No colour
 
-MAX_ITERATIONS=${1:-17}
+MAX_ITERATIONS=${1:-10}
 ITERATION=0
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -40,8 +49,8 @@ while [ $ITERATION -lt $MAX_ITERATIONS ]; do
     # Check for dirty state - if dirty, skip fetch/pull (we're mid-work)
     if git diff --quiet && git diff --cached --quiet; then
         echo -e "${DIM}› Fetching latest changes...${NC}"
-        git fetch --quiet 2>/dev/null || true
-        git pull --rebase --quiet 2>/dev/null || true
+        git fetch --quiet
+        git pull --rebase --quiet || true
         bd sync 2>/dev/null || true
     else
         echo -e "${YELLOW}› Dirty working tree detected - resuming previous work...${NC}"
@@ -67,8 +76,17 @@ while [ $ITERATION -lt $MAX_ITERATIONS ]; do
     echo -e "${BLUE}› Spawning Claude engineer...${NC}"
     echo ""
 
-    # Stream output with clean formatting
-    claude --permission-mode acceptEdits --verbose --print "Read @RALPH.md and follow the instructions. Pick up where the last engineer left off. Complete ONE bead." --output-format stream-json | while read -r line; do
+    # Stream output with clean formatting.
+    # Uses a FIFO so claude runs as a tracked background process. This lets
+    # the trap handler kill it on Ctrl-C (bash's `read` builtin blocks signals
+    # but the cleanup trap fires between reads when claude is killed).
+    FIFO=$(mktemp -u /tmp/ralph-fifo-XXXXXX)
+    mkfifo "$FIFO"
+
+    claude --chrome --permission-mode acceptEdits --verbose --print "Read @RALPH.md and follow the instructions. Pick up where the last engineer left off. Complete ONE bead." --output-format stream-json > "$FIFO" 2>/dev/null &
+    CLAUDE_PID=$!
+
+    while read -r line; do
         type=$(echo "$line" | jq -r '.type // empty' 2>/dev/null)
         if [ "$type" = "assistant" ]; then
             # Show text
@@ -131,7 +149,11 @@ while [ $ITERATION -lt $MAX_ITERATIONS ]; do
         elif [ "$type" != "system" ]; then
             echo -e "${DIM}? $line${NC}"
         fi
-    done
+    done < "$FIFO"
+
+    rm -f "$FIFO"
+    wait "$CLAUDE_PID" 2>/dev/null || true
+    CLAUDE_PID=""
 
     echo ""
     echo -e "${GREEN}✓${NC} Iteration $ITERATION complete"

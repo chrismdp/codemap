@@ -2,7 +2,7 @@
 
 **Read `@CLAUDE.md` first** — it contains architecture, API reference, and key design decisions.
 
-You are one engineer in a relay team rebuilding CodeMap as an isometric office visualisation. Each engineer picks up where the last one left off. Your job is to complete ONE bead and then stop.
+You are one engineer in a relay team building CodeMap, an agent activity bus with isometric office visualisation. Each engineer picks up where the last one left off. Your job is to complete ONE bead and then stop.
 
 ## Project Quick Reference
 
@@ -32,11 +32,11 @@ curl http://localhost:5174/api/debug | jq
 
 ## Pick a Bead
 
-**SKIP beads with `manual-testing` label.** These require interactive testing that cannot be automated.
+**SKIP beads with `manual-testing` label.** These require interactive testing that cannot be automated. They will be handled by a human.
 
 ### If In-Progress Bead Exists
 
-You MUST handle the in-progress bead before starting new work.
+You MUST handle the in-progress bead before starting new work. Don't assume the previous engineer succeeded.
 
 1. Run `bd show <id>` to read the full bead and ALL comments
 2. Check `git status` to see if there are uncommitted changes
@@ -51,10 +51,23 @@ You MUST handle the in-progress bead before starting new work.
 | Dirty        | Pass  | Work in progress, tests passing             | Review changes, complete work, close   |
 | Dirty        | Fail  | Work in progress, tests failing             | Read comments for context, fix or redo |
 
+**Before assuming work is done:**
+
+- Read bead comments - they may indicate the work failed or needs rework
+- Check if the bead was updated (new requirements) since work started
+- If comments say "Blocked" or describe failures, don't blindly close
+
+**If you cannot determine what the previous engineer intended:**
+
+1. Add a comment explaining what you found
+2. Block the bead: `bd update <id> --status blocked`
+3. Add comment: `bd comments add <id> "Blocked: needs-info - unclear state from previous session"`
+4. Move on to next available bead
+
 ### If No In-Progress Bead
 
 1. Choose the next logical bead from `bd ready` based on dependencies and project state
-2. Run `bd show <id>` to read the full bead
+2. Run `bd show <id>` to read the full bead - **if it has label `manual-testing`, skip it and pick another**
 3. Run `bd update <id> --status in_progress` to claim it
 
 ## Do the Work
@@ -65,17 +78,25 @@ You MUST handle the in-progress bead before starting new work.
 - What's the minimal implementation?
 - Reference `doc/plans/isometric-office.md` for the full plan
 
-### 2. Implement
+### 2. Write a Failing Test
 
+- Write a test that captures the acceptance criteria
+- Choose the right test level:
+  - **Server unit tests** (`server/src/`): API endpoints, activity store, WebSocket, git activity
+  - **Client unit tests** (`client/src/utils/`): Agent movement, screen flash, integration
+- Run tests and confirm the new test fails
+
+### 3. Make It Pass
+
+- Write the minimal code to make the test pass
 - Keep it simple — only what the bead requires
-- Run tests after changes
+- Run tests and confirm it passes
+
+### 4. Refactor
+
+- Clean up any duplication or messiness
+- Run tests to ensure nothing broke
 - `npm run build` must compile cleanly (both server and client)
-
-### 3. Verify
-
-- Server changes: `curl` the relevant endpoints
-- Client changes: `npm run build` compiles, no TypeScript errors
-- Hook data still flows: check `/api/health` and `/api/debug`
 
 ## Art Assets
 
@@ -92,19 +113,91 @@ If the bead is too large to complete within one context window:
 
 ## If You Get Stuck
 
+If you cannot proceed due to unclear requirements OR tooling/technical issues:
+
 1. Block the bead: `bd update <id> --status blocked --add-label needs-info`
-2. Add a comment: `bd comments add <id> "Blocked: [reason]"`
+2. Add a comment explaining the blocker with enough context for the PM to help: `bd comments add <id> "Blocked: [reason]. Tried X, considered Y, need decision on Z."`
 3. Move on to the next available bead from `bd ready`, or exit if none
+
+The PM will be notified and can unblock the bead once the issue is resolved.
+
+### Permission Denied Errors
+
+If multiple tool calls are being denied due to permissions (e.g. Bash commands blocked, browser tools unavailable):
+
+1. **Don't keep retrying** - if 3+ actions are denied, this bead likely needs interactive mode
+2. Block the bead: `bd update <id> --status blocked --add-label needs-info`
+3. Add a comment explaining what permissions are needed: `bd comments add <id> "Blocked: needs interactive session to fix permissions. Required: [list denied actions]."`
+4. Move on to the next available bead from `bd ready`, or exit if none
+
+### Creative/Product Decisions
+
+If a bead requires a creative or product decision not specified in the description:
+
+1. Check project documentation for product context (CLAUDE.md, doc/plans/)
+2. If enough context exists to decide confidently, proceed
+3. If not, block the bead with `needs-info` label and add a comment explaining:
+   - What decision is needed
+   - What options you considered
+   - Why you couldn't decide from existing context
+
+Do NOT guess on product decisions. A wrong implementation wastes more time than blocking.
+
+## Verify Before Closing (MANDATORY)
+
+**Tests passing is not enough.** You MUST verify the actual functionality works before closing.
+
+### Verification by Change Type
+
+**Server/API changes:**
+
+1. Start the server: use Bash tool with `npm run dev` and `run_in_background: true`
+2. Use curl to verify the endpoint behaviour
+3. Check the response matches expected behaviour
+4. Kill the background server when done
+
+**Client/visualisation changes:**
+
+1. `cd client && npm run build` — compiles cleanly, no TypeScript errors
+2. For visual changes, note what should be visually verified in the closing comment
+
+**Hook changes:**
+
+1. Verify hook data flows: check `/api/health` and `/api/debug`
+2. Test with curl against the relevant endpoints
+
+**Logic/behaviour changes:**
+
+1. Identify the happy path for the feature
+2. Exercise that path (via test or manual verification)
+3. Confirm the expected output/behaviour occurs
+
+### Verification Checklist
+
+Before closing, answer these questions:
+
+- [ ] Did I actually see/test the feature working? (not just code compiling)
+- [ ] Does the change match what the bead requested?
+- [ ] Would a user/reviewer agree this is complete?
+
+**If verification fails:** Iterate on the fix. Do NOT close a broken bead.
 
 ## On Finishing ONE Bead
 
 1. Run `cd server && npm test && cd ../client && npm test` — all pass
 2. Run `cd server && npm run build && cd ../client && npm run build` — compiles cleanly
-3. **ALWAYS add a closing comment** before closing: `bd comments add <id> "..."`
-4. Close it: `bd close <id>`
-5. Commit all changes
-6. Run `bd sync` to push bead changes
-7. **Exit with message: RALPH_DONE**
+3. **Verify the change works** (see "Verify Before Closing" section above)
+4. **ALWAYS add a closing comment** before closing the bead: `bd comments add <id> "..."`. Include:
+   - What was done (brief summary of implementation)
+   - Any decisions made or assumptions
+   - Considerations for the next engineer (gotchas, related work, things to watch)
+5. **Review related beads:** Run `bd ready` and check if any other beads relate to work you just did. Add comments with learnings that could help future work.
+6. **Check if bead was updated during your session:** Run `bd show <id>` and check the "Updated" timestamp
+   - If the bead was updated AFTER you started (requirements changed), do NOT close it. Commit your work and exit so the next engineer can pick up the updated requirements.
+   - If the bead was NOT updated, close it: `bd close <id>`
+7. Commit all changes
+8. Run `bd sync` to push bead changes to remote
+9. **Exit with message: RALPH_DONE**
 
 ## Exit Signal
 
@@ -113,3 +206,5 @@ When you complete a bead and are ready for the next engineer, your final message
 ```
 RALPH_DONE
 ```
+
+This signals the loop script to spawn the next engineer.

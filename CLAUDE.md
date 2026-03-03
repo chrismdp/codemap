@@ -1,6 +1,10 @@
-# CodeMap Hotel
+# CodeMap — Agent Activity Bus + Isometric Office
 
-Real-time pixel-art visualization of Claude Code and Cursor agents. Shows agents as characters moving around a hotel, working at desks that represent files.
+Real-time visibility layer for Claude Code and Cursor agents. The server is a generic **agent activity bus** — hooks emit structured events, the server aggregates agent state, WebSocket broadcasts to consumers. The isometric office visualisation is the flagship consumer.
+
+## Vision: Segment for AI Agents
+
+The transport layer (hooks → server → WebSocket) is extractable as a standalone lib. Any tool can consume the agent event stream: CLI dashboards, Slack bots, cost trackers, agent coordination, analytics. The hooks could also fire events directly as first-class agent events, not just to a visualisation server. See `doc/plans/isometric-office.md` for the rebuild plan.
 
 ## Agent Quick Start
 
