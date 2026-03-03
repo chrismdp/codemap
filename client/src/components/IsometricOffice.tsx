@@ -5,6 +5,7 @@ import { renderScene } from '../office/OfficeRenderer';
 import { AgentManager } from '../office/AgentManager';
 import { renderAgents } from '../office/AgentRenderer';
 import { renderBubbles } from '../office/BubbleRenderer';
+import { Receptionist, renderReceptionist } from '../office/Receptionist';
 
 const BG_COLOR = '#1a1a2e';
 const MIN_ZOOM = 0.5;
@@ -29,6 +30,7 @@ export default function IsometricOffice() {
   } = useFileActivity();
   const officeMap = useMemo(() => createOfficeMap(), []);
   const agentManagerRef = useRef(new AgentManager(officeMap));
+  const receptionistRef = useRef(new Receptionist(officeMap.reception));
   const lastThinkingVersionRef = useRef(0);
   const lastOfficeStateVersionRef = useRef(0);
   const lastBusDepartureVersionRef = useRef(0);
@@ -70,6 +72,7 @@ export default function IsometricOffice() {
 
     renderScene(ctx, officeMap, 0, 0);
     const agents = agentManagerRef.current.getAgents();
+    renderReceptionist(ctx, receptionistRef.current.getState(), 0, 0, frameRef.current);
     renderAgents(ctx, agents, 0, 0);
     renderBubbles(ctx, agents, 0, 0, frameRef.current);
 
@@ -111,6 +114,7 @@ export default function IsometricOffice() {
       lastTime = timestamp;
 
       agentManagerRef.current.updateAgents(deltaTime);
+      receptionistRef.current.update(agentManagerRef.current.getAgents(), deltaTime);
       frameRef.current++;
       draw(ctx, canvas.width, canvas.height);
       requestAnimationFrame(loop);
